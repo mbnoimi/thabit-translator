@@ -104,7 +104,8 @@
                                 none (the stock Jellyfin container has no python), the plugin downloads a portable
                                 Python into the plugin data folder instead. The plugin embeds and extracts its own
                                 copy of the ThabitTranslator library; the CLI creates its virtual environment inside
-                                the plugin data folder on first use (or press <em>Prepare Python runtime</em> below).
+                                 the plugin data folder when Jellyfin starts (or press <em>Prepare Python runtime</em>
+                                 below to retry it manually).
                             </div>
                         </div>
                     </div>
@@ -119,7 +120,7 @@
                     <div id="thabitStatus" class="fieldDescription">Loading&hellip;</div>
                     <div style="margin-top:1em;">
                         <button is="emby-button" type="button" id="thabitPrepare" class="raised block"><span>Prepare Python runtime</span></button>
-                        <div class="fieldDescription">Downloads a portable Python when the server has none (about 35 MB, once) and creates the Python environment up front (first time about 1.6 GB of packages and a few minutes). Progress appears in the log below.</div>
+                        <div class="fieldDescription">Preparation starts automatically when Jellyfin starts. This button retries it manually: it downloads a portable Python when the server has none (about 35 MB, once) and creates the Python environment (first time about 1.6 GB of packages and a few minutes). Progress appears in the log below.</div>
                     </div>
                     <div style="margin-top:1em;">
                         <button is="emby-button" type="button" id="thabitRunNow" class="raised block"><span>Run sweep now</span></button>
@@ -256,7 +257,7 @@
                         + ' | Python: ' + (status.PythonAvailable
                             ? (status.PythonDetail || status.PythonPath || '?')
                             : 'NOT FOUND')
-                        + ' | Venv: ' + (status.VenvReady ? 'ready' : 'created on first run')
+                         + ' | Venv: ' + (status.VenvReady ? 'ready' : 'preparation pending')
                         + ' | Targets: ' + (status.TargetLanguages || '?')
                         + ' | Providers: ' + (status.EnabledProviders || '?')
                         + ' | Sweep: ' + (status.AutoTaskEnabled ? 'on' : 'off')

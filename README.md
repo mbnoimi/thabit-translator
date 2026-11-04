@@ -108,7 +108,7 @@ Runtime requirements for A and B:
 | Linux x86_64 or arm64 | the automatic Python bootstrap ships glibc builds for those two |
 | Ubuntu/Debian-family `/etc/os-release` | the library's own system check insists on it |
 | Writable plugin data folder | `library/`, `runtime/`, `.venv_thabit/`, `thabit_translator.conf`, `staging/`, `home/` live there |
-| Network on first use | the portable Python (~35 MB, once) and the ML stack (~1.6 GB, once) are downloaded once each |
+| Network on plugin startup | the portable Python (~35 MB, once) and the ML stack (~1.6 GB, once) are downloaded once each |
 
 No host packages to install. When the server has no `python3` — the official
 image has none — the plugin downloads a pinned, SHA-256-verified portable CPython
@@ -119,8 +119,9 @@ the official image keeps them only under `/usr/lib/jellyfin-ffmpeg/`, and the
 pipeline finds them there automatically.
 
 The DLL carries the whole Python library with it (extracted into the plugin data
-folder on load), and the venv bootstrap creates everything else on first run —
-or up front via the **Prepare runtime** button on the config page.
+folder on load), and the plugin automatically creates the venv and installs
+everything else on startup. The **Prepare runtime** button remains available to
+retry preparation manually.
 
 ### From source
 

@@ -49,9 +49,9 @@ public sealed record ThabitJobResult(bool Ok, string? Path, string? Reason, byte
 /// Jellyfin log and an <see cref="IProgress{T}"/>, and turns the parsed
 /// <c>Output:</c> path plus the exit code into a <see cref="ThabitJobResult"/>.
 ///
-/// The CLI bootstraps its own venv (<c>&lt;plugin data&gt;/.venv_thabit</c>) on
-/// first use - that install runs inside this process invocation and its pip output
-/// is streamed to the log like everything else.
+/// The CLI bootstraps its own venv (<c>&lt;plugin data&gt;/.venv_thabit</c>) during
+/// plugin startup (and repairs it on later runs) - that install runs inside this
+/// process invocation and its pip output is streamed to the log like everything else.
 /// </summary>
 public sealed class ThabitRunner
 {

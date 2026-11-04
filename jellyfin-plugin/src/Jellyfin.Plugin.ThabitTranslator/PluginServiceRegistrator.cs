@@ -4,6 +4,7 @@ using MediaBrowser.Controller;
 using MediaBrowser.Controller.Plugins;
 using MediaBrowser.Controller.Subtitles;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 namespace Jellyfin.Plugin.ThabitTranslator;
 
@@ -21,6 +22,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
 
         serviceCollection.AddSingleton<ThabitRunner>();
         serviceCollection.AddSingleton<ThabitJobQueue>();
+        serviceCollection.AddHostedService<ThabitRuntimePreparationService>();
 
         // Jellyfin builds scheduled tasks with ActivatorUtilities (constructor
         // injection works), but registering it as well lets the API controller share
