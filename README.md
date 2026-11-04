@@ -8,7 +8,7 @@ It ships in **two** forms:
 1. **CLI** — `core/`, the pipeline itself. Install it with
    [pipx](https://pipx.pypa.io/) from PyPI, or run it straight from a checkout.
 2. **Jellyfin 10.11+ plugin** — `jellyfin-plugin/`, a .NET assembly that runs that same
-   pipeline as a subprocess. It works on the stock `jellyfin/jellyfin:10.11` image: when
+   pipeline as a subprocess. It works on the stock `jellyfin/jellyfin:latest` image: when
    the server has no system Python, the plugin downloads a pinned portable one itself.
 
 All commands below run from the repository root (`git clone … && cd thabit-translator`).

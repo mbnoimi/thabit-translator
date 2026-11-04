@@ -38,7 +38,7 @@ services:
   # freshly built zip into jf-config/plugins/ before starting this, which is
   # exactly the "manual copy" install from the README.
   jellyfin:
-    image: jellyfin/jellyfin:10.11
+    image: jellyfin/jellyfin:latest
     labels:
       # WUD (What's Up Docker) on this host keeps "updating" this service to a
       # stale nightly image; the plugin must be tested against the stock image,

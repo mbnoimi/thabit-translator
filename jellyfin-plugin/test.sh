@@ -6,7 +6,7 @@
 #   ./test.sh
 #
 # There is deliberately no custom image: the compose file runs stock
-# jellyfin/jellyfin:10.11, so what ./test.sh exercises is exactly what a user's
+# jellyfin/jellyfin:latest, so what ./test.sh exercises is exactly what a user's
 # instance does - the plugin zip unpacked into jf-config/plugins/... . The
 # install step below replaces the plugin's top-level files (keeping data dirs
 # such as .venv_thabit/ and runtime/) on every run, so a rebuild is picked up
@@ -54,7 +54,7 @@ unzip -o -q "$ZIP" -d "$PLUGIN_DIR"
 rm -f "$PLUGIN_DIR/jellyfin_runner.py"
 echo "    installed into $PLUGIN_DIR"
 
-echo "==> [3/3] starting the official image (jellyfin/jellyfin:10.11)"
+echo "==> [3/3] starting the official image (jellyfin/jellyfin:latest)"
 dc pull jellyfin >/dev/null 2>&1 || true   # tolerate offline if it is already local
 dc up -d --force-recreate jellyfin
 
