@@ -292,10 +292,10 @@ public sealed class ThabitScheduledTask : IScheduledTask, IConfigurableScheduled
         if (intersection.Count == 0)
         {
             _logger.LogDebug(
-                "Library wants {Wanted} but the plugin targets {Targets}; using the plugin languages.",
+                "Library wants {Wanted} but the plugin targets {Targets}; no language pairs are eligible.",
                 string.Join(",", configured),
                 string.Join(",", targets));
-            return targets;
+            return Array.Empty<string>();
         }
 
         return intersection;
@@ -331,6 +331,17 @@ public sealed class ThabitScheduledTask : IScheduledTask, IConfigurableScheduled
             }
 
             if (LanguageCodes.ToIso2(stream.Language) == iso2)
+            {
+                return true;
+            }
+        }
+
+        var metadata = video.GetInternalMetadataPath();
+        foreach (var code in new[] { iso2, iso3 }
+                     .Where(static c => !string.IsNullOrEmpty(c))
+                     .Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (File.Exists(Path.Combine(metadata, stem + "." + code + ".srt")))
             {
                 return true;
             }

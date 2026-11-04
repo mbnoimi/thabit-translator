@@ -292,13 +292,14 @@ thabit-translator download "movie.mp4" -t ar --select 0               # pick by 
 # Speech to text
 thabit-translator stt "movie.mp4" -s en
 thabit-translator stt "movie.mp4" -s en -t fr
-thabit-translator stt "movie.mp4" -s en -m vosk-model-small-en-us-0.15 -t ar --max-duration 5.0 --max-chars 60
+thabit-translator stt "movie.mp4" -s en -m vosk-model-en-us-0.22-lgraph -t ar --max-duration 5.0 --max-chars 60
 ```
 
 - `download` searches by file hash first, then falls back to a filename query;
   `--no-hash` skips the hash lookup, `--no-auto` disables auto-pick (use with
   `--select N`)
-- The Vosk model for STT is downloaded on first use (~40–70 MB) and cached in
+- The Vosk model for STT is downloaded on first use (English is ~128 MB; other
+  languages are typically ~30–140 MB) and cached in
   `~/.cache/thabit_translator/vosk_models/`
 
 Running with **no arguments** opens an interactive prompt (`thabit>`): type the
@@ -362,9 +363,9 @@ session cookie or `X-Emby-Token` required — the page name is the plugin name,
 | Setting | Default | Notes |
 |---|---|---|
 | OpenSubtitles / SubDL / SubSource keys | empty | rendered into `thabit_translator.conf`; without them the pipeline falls back to embedded tracks |
-| Target languages | `ar` | comma separated ISO-639-1, shown in the download menu |
 | Source language | `en` | language the produced subtitle is in |
 | Enabled providers | all three | |
+| Automatic sweep target languages | `ar` | comma-separated fallback for libraries without their own "Download subtitles in these languages" setting; manual downloads choose the target in Jellyfin's dialog |
 | STT policy | `ask` | `no` skips, `yes` runs Vosk, `ask` only asks when a terminal exists — a scheduled run never has one, so it skips (see `core/auto_mode.md`) |
 | Auto task | enabled, max 0 (unlimited) | languages can be narrowed per library by that library's own "Download subtitles in these languages" |
 
@@ -395,22 +396,22 @@ curl -H "X-Emby-Token: $TOKEN" http://localhost:8096/ThabitTranslator/status
 
 | Code | Model | Size |
 |------|-------|------|
-| en, en_US, en_GB | vosk-model-small-en-us-0.15 | ~40MB |
-| en_IN | vosk-model-small-en-in-0.4 | ~45MB |
-| ar, ar_SA | vosk-model-small-ar-0.22 | ~60MB |
-| fr, fr_FR | vosk-model-small-fr-0.22 | ~55MB |
-| de, de_DE | vosk-model-small-de-0.15 | ~40MB |
-| es, es_ES | vosk-model-small-es-0.22 | ~55MB |
-| ru, ru_RU | vosk-model-small-ru-0.4 | ~70MB |
-| pt, pt_BR | vosk-model-small-pt-0.3 | ~60MB |
-| tr, tr_TR | vosk-model-small-tr-0.3 | ~55MB |
-| zh, zh_CN | vosk-model-small-cn-0.3 | ~80MB |
-| ja, ja_JP | vosk-model-small-ja-0.22 | ~55MB |
-| ko, ko_KR | vosk-model-small-ko-0.22 | ~55MB |
-| it, it_IT | vosk-model-small-it-0.4 | ~70MB |
-| nl, nl_NL | vosk-model-small-nl-0.22 | ~55MB |
-| pl, pl_PL | vosk-model-small-pl-0.4 | ~70MB |
-| uk, uk_UA | vosk-model-small-uk-0.4 | ~70MB |
+| en, en_US, en_GB | vosk-model-en-us-0.22-lgraph | ~128MB |
+| en_IN | vosk-model-small-en-in-0.4 | ~36MB |
+| ar, ar_SA | vosk-model-small-ar-0.3 | ~100MB |
+| fr, fr_FR | vosk-model-small-fr-0.22 | ~41MB |
+| de, de_DE | vosk-model-small-de-0.15 | ~45MB |
+| es, es_ES | vosk-model-small-es-0.42 | ~39MB |
+| ru, ru_RU | vosk-model-small-ru-0.22 | ~45MB |
+| pt, pt_BR | vosk-model-small-pt-0.3 | ~31MB |
+| tr, tr_TR | vosk-model-small-tr-0.3 | ~35MB |
+| zh, zh_CN | vosk-model-small-cn-0.22 | ~42MB |
+| ja, ja_JP | vosk-model-small-ja-0.22 | ~48MB |
+| ko, ko_KR | vosk-model-small-ko-0.22 | ~82MB |
+| it, it_IT | vosk-model-small-it-0.22 | ~48MB |
+| nl, nl_NL | vosk-model-small-nl-0.22 | ~39MB |
+| pl, pl_PL | vosk-model-small-pl-0.22 | ~50MB |
+| uk, uk_UA | vosk-model-small-uk-v3-small | ~140MB |
 
 ## Output files
 

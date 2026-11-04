@@ -209,15 +209,15 @@ def _calculate_file_hash(filepath):
         file_size = os.path.getsize(filepath)
         if file_size < 65536:
             return None
-        
+
         with open(filepath, 'rb') as f:
             chunk_size = 65536
-            first_chunk = f.read(chunk_size)
+            hash_value = file_size
+            hash_value += int.from_bytes(f.read(chunk_size), byteorder='little')
             f.seek(-chunk_size, os.SEEK_END)
-            last_chunk = f.read(chunk_size)
-        
-        data = first_chunk + last_chunk
-        return hashlib.md5(data).hexdigest()
+            hash_value += int.from_bytes(f.read(chunk_size), byteorder='little')
+
+        return f"{hash_value & 0xFFFFFFFFFFFFFFFF:016x}"
     except Exception:
         return None
 
@@ -526,7 +526,10 @@ def download_opensubtitles(video_path, config, language, query=None, use_hash=Tr
         sub, file_id = selected
 
         # Step 5: Download selected subtitle
-        dl_headers = _get_headers(config, token)
+        # _api_get may have refreshed an expired token while searching.  Reuse
+        # the headers it returned instead of rebuilding them from the stale
+        # token captured before the search.
+        dl_headers = dict(headers)
         dl_url = f"https://{api_host}/api/v1/download"
 
         try:

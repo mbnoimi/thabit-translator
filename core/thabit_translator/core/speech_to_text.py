@@ -26,25 +26,25 @@ except ImportError:
     Model = KaldiRecognizer = SetLogLevel = None
 
 # Constants
-DEFAULT_MODEL_NAME = "vosk-model-small-en-us-0.15"
+DEFAULT_MODEL_NAME = "vosk-model-en-us-0.22-lgraph"
 SUPPORTED_LANGUAGES = {
-    "en": "vosk-model-small-en-us-0.15", "en_US": "vosk-model-small-en-us-0.15", "en-US": "vosk-model-small-en-us-0.15",
-    "en_GB": "vosk-model-small-en-us-0.15", "en-GB": "vosk-model-small-en-us-0.15", "en_UK": "vosk-model-small-en-us-0.15", "en-UK": "vosk-model-small-en-us-0.15",
+    "en": "vosk-model-en-us-0.22-lgraph", "en_US": "vosk-model-en-us-0.22-lgraph", "en-US": "vosk-model-en-us-0.22-lgraph",
+    "en_GB": "vosk-model-en-us-0.22-lgraph", "en-GB": "vosk-model-en-us-0.22-lgraph", "en_UK": "vosk-model-en-us-0.22-lgraph", "en-UK": "vosk-model-en-us-0.22-lgraph",
     "en_IN": "vosk-model-small-en-in-0.4", "en-IN": "vosk-model-small-en-in-0.4",
-    "ar": "vosk-model-small-ar-0.22", "ar_SA": "vosk-model-small-ar-0.22",
+    "ar": "vosk-model-small-ar-0.3", "ar_SA": "vosk-model-small-ar-0.3",
     "fr": "vosk-model-small-fr-0.22", "fr_FR": "vosk-model-small-fr-0.22",
     "de": "vosk-model-small-de-0.15", "de_DE": "vosk-model-small-de-0.15",
-    "es": "vosk-model-small-es-0.22", "es_ES": "vosk-model-small-es-0.22",
-    "ru": "vosk-model-small-ru-0.4", "ru_RU": "vosk-model-small-ru-0.4",
+    "es": "vosk-model-small-es-0.42", "es_ES": "vosk-model-small-es-0.42",
+    "ru": "vosk-model-small-ru-0.22", "ru_RU": "vosk-model-small-ru-0.22",
     "pt": "vosk-model-small-pt-0.3", "pt_BR": "vosk-model-small-pt-0.3",
     "tr": "vosk-model-small-tr-0.3", "tr_TR": "vosk-model-small-tr-0.3",
-    "zh": "vosk-model-small-cn-0.3", "zh_CN": "vosk-model-small-cn-0.3",
+    "zh": "vosk-model-small-cn-0.22", "zh_CN": "vosk-model-small-cn-0.22",
     "ja": "vosk-model-small-ja-0.22", "ja_JP": "vosk-model-small-ja-0.22",
     "ko": "vosk-model-small-ko-0.22", "ko_KR": "vosk-model-small-ko-0.22",
-    "it": "vosk-model-small-it-0.4", "it_IT": "vosk-model-small-it-0.4",
+    "it": "vosk-model-small-it-0.22", "it_IT": "vosk-model-small-it-0.22",
     "nl": "vosk-model-small-nl-0.22", "nl_NL": "vosk-model-small-nl-0.22",
-    "pl": "vosk-model-small-pl-0.4", "pl_PL": "vosk-model-small-pl-0.4",
-    "uk": "vosk-model-small-uk-0.4", "uk_UA": "vosk-model-small-uk-0.4",
+    "pl": "vosk-model-small-pl-0.22", "pl_PL": "vosk-model-small-pl-0.22",
+    "uk": "vosk-model-small-uk-v3-small", "uk_UA": "vosk-model-small-uk-v3-small",
 }
 VOSK_SAMPLE_RATE = 16000
 CHUNK_SIZE = 4000
@@ -74,6 +74,7 @@ def _download_model(model_name: str, dest_path: Path) -> None:
     import requests
     import zipfile
 
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
     temp_dir = Path(tempfile.mkdtemp(prefix="thabit_vosk_"))
     zip_path = temp_dir / f"{model_name}.zip"
 
@@ -352,6 +353,7 @@ def generate_srt_from_speech(
 
         commit_block()  # last block
 
+        Path(output_srt).parent.mkdir(parents=True, exist_ok=True)
         with open(output_srt, "w", encoding="utf-8") as f:
             f.write("\n".join(srt_lines))
 
@@ -390,13 +392,13 @@ def generate_srt_from_speech(
 def list_available_models() -> List[Tuple[str, str, str]]:
     """Return list of (lang_code, model_name, estimated_size) for available models."""
     model_sizes = {
-        "vosk-model-small-en-us-0.15": "~40MB", "vosk-model-small-en-in-0.4": "~45MB",
-        "vosk-model-small-ar-0.22": "~60MB", "vosk-model-small-fr-0.22": "~55MB",
-        "vosk-model-small-de-0.15": "~40MB", "vosk-model-small-es-0.22": "~55MB",
-        "vosk-model-small-ru-0.4": "~70MB", "vosk-model-small-pt-0.3": "~60MB",
-        "vosk-model-small-tr-0.3": "~55MB", "vosk-model-small-cn-0.3": "~80MB",
-        "vosk-model-small-ja-0.22": "~55MB", "vosk-model-small-ko-0.22": "~55MB",
-        "vosk-model-small-it-0.4": "~70MB", "vosk-model-small-nl-0.22": "~55MB",
-        "vosk-model-small-pl-0.4": "~70MB", "vosk-model-small-uk-0.4": "~70MB",
+        "vosk-model-en-us-0.22-lgraph": "~128MB", "vosk-model-small-en-in-0.4": "~36MB",
+        "vosk-model-small-ar-0.3": "~100MB", "vosk-model-small-fr-0.22": "~41MB",
+        "vosk-model-small-de-0.15": "~45MB", "vosk-model-small-es-0.42": "~39MB",
+        "vosk-model-small-ru-0.22": "~45MB", "vosk-model-small-pt-0.3": "~31MB",
+        "vosk-model-small-tr-0.3": "~35MB", "vosk-model-small-cn-0.22": "~42MB",
+        "vosk-model-small-ja-0.22": "~48MB", "vosk-model-small-ko-0.22": "~82MB",
+        "vosk-model-small-it-0.22": "~48MB", "vosk-model-small-nl-0.22": "~39MB",
+        "vosk-model-small-pl-0.22": "~50MB", "vosk-model-small-uk-v3-small": "~140MB",
     }
     return [(lang, model, model_sizes.get(model, "~50MB")) for lang, model in SUPPORTED_LANGUAGES.items()]

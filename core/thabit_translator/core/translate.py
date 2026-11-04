@@ -5,6 +5,12 @@ import re
 import argostranslate.package
 import argostranslate.translate
 
+_ISO3_TO_ISO2 = {
+    "ara": "ar", "deu": "de", "eng": "en", "spa": "es", "fra": "fr",
+    "ita": "it", "jpn": "ja", "kor": "ko", "nld": "nl", "pol": "pl",
+    "por": "pt", "rus": "ru", "tur": "tr", "ukr": "uk", "zho": "zh",
+}
+
 def clean_srt_text(text):
     """Remove HTML tags and styling from subtitle text before translation."""
     if not text:
@@ -41,20 +47,60 @@ def restore_styling(original_text, translated_text):
     
     return translated_text
 
-def ensure_language_pack(src_lang, tgt_lang):
-    try:
-        argostranslate.translate.translate("test", src_lang, tgt_lang)
+def _normalize_language(code):
+    """Convert locale-shaped input to the two-letter Argos language code."""
+    normalized = str(code or "").strip().replace("-", "_").split("_")[0].lower()
+    return _ISO3_TO_ISO2.get(normalized, normalized)
+
+def _has_direct_language_pair(src_lang, tgt_lang):
+    """Return whether the exact source/target Argos package is installed.
+
+    Argos can transparently pivot through another language.  That is useful as
+    a fallback, but it generally produces worse results than the direct pair,
+    so package metadata is checked before translating anything.
+    """
+    src_lang = _normalize_language(src_lang)
+    tgt_lang = _normalize_language(tgt_lang)
+    if src_lang == tgt_lang:
         return True
-    except:
-        pass
+
     try:
+        installed_packages = argostranslate.package.get_installed_packages()
+    except Exception:
+        return False
+
+    return any(
+        str(getattr(package, "from_code", "")).lower() == src_lang
+        and str(getattr(package, "to_code", "")).lower() == tgt_lang
+        for package in installed_packages
+    )
+
+def ensure_language_pack(src_lang, tgt_lang):
+    src_lang = _normalize_language(src_lang)
+    tgt_lang = _normalize_language(tgt_lang)
+    if _has_direct_language_pair(src_lang, tgt_lang):
+        return True
+
+    try:
+        print(f"[INFO] Installing direct Argos language pair: {src_lang}->{tgt_lang}")
         argostranslate.package.update_package_index()
-        return argostranslate.package.install_package_for_language_pair(src_lang, tgt_lang)
+        installed = argostranslate.package.install_package_for_language_pair(
+            src_lang, tgt_lang
+        )
+        if not installed or not _has_direct_language_pair(src_lang, tgt_lang):
+            print(
+                f"[ERROR] Direct Argos language pair is unavailable: "
+                f"{src_lang}->{tgt_lang}"
+            )
+            return False
+        return True
     except Exception as e:
         print(f"[ERROR] Lang pack failed: {e}")
         return False
 
 def translate_srt(input_srt, output_srt, src_lang, tgt_lang):
+    src_lang = _normalize_language(src_lang)
+    tgt_lang = _normalize_language(tgt_lang)
     if not os.path.exists(input_srt):
         print(f"Error: '{input_srt}' not found.")
         return False
@@ -71,6 +117,8 @@ def translate_srt(input_srt, output_srt, src_lang, tgt_lang):
     start = time.time()
     success_count = 0
     failed_count = 0
+    translation_cache = {}
+    cache_hits = 0
     
     for i, sub in enumerate(subs):
         original_content = sub.content
@@ -81,7 +129,14 @@ def translate_srt(input_srt, output_srt, src_lang, tgt_lang):
             
             if clean_content:
                 try:
-                    translated = argostranslate.translate.translate(clean_content, src_lang, tgt_lang)
+                    translated = translation_cache.get(clean_content)
+                    if translated is not None:
+                        cache_hits += 1
+                    else:
+                        translated = argostranslate.translate.translate(
+                            clean_content, src_lang, tgt_lang
+                        )
+                        translation_cache[clean_content] = translated
                     
                     # Try to restore some formatting
                     sub.content = translated
@@ -101,12 +156,16 @@ def translate_srt(input_srt, output_srt, src_lang, tgt_lang):
             eta = (total - i - 1) * avg
             print(f"[PROGRESS] {i+1}/{total} | ETA: {int(eta)}s", flush=True)
     
+    os.makedirs(os.path.dirname(os.path.abspath(output_srt)), exist_ok=True)
     with open(output_srt, "w", encoding="utf-8") as f:
         f.write(srt.compose(subs))
     
     elapsed = time.time() - start
     print(f"\n[SUCCESS] Translated {success_count}/{total} subtitles")
-    print(f"[INFO] Failed: {failed_count}, Time: {int(elapsed)}s")
+    print(
+        f"[INFO] Failed: {failed_count}, Cache hits: {cache_hits}, "
+        f"Time: {int(elapsed)}s"
+    )
     print(f"[INFO] Output: {output_srt}")
     
     return success_count > 0

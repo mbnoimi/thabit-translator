@@ -17,11 +17,7 @@
 
                 <form class="thabitConfigForm">
                     <div class="verticalSection">
-                        <h2>Languages</h2>
-                        <div class="inputContainer inputContainer-withDescription">
-                            <input is="emby-input" type="text" id="thabitTargetLanguages" label="Target languages" />
-                            <div class="fieldDescription">ISO-639-1 codes, comma separated - e.g. <code>ar,en</code>. These are the languages offered in the download dialog and filled in by the scheduled task.</div>
-                        </div>
+                        <h2>Translation</h2>
                         <div class="inputContainer inputContainer-withDescription">
                             <input is="emby-input" type="text" id="thabitSourceLanguage" label="Source language" />
                             <div class="fieldDescription">Language of the subtitle the providers are asked for before it is translated (usually <code>en</code>).</div>
@@ -90,6 +86,10 @@
                             <span>Also honour each library's "Download subtitles in these languages" setting</span>
                         </label>
                         <div class="inputContainer inputContainer-withDescription">
+                            <input is="emby-input" type="text" id="thabitTargetLanguages" label="Automatic sweep target languages" />
+                            <div class="fieldDescription">ISO-639-1 codes, comma separated - e.g. <code>ar,en</code>. Used by unattended sweeps when a library has no subtitle-language setting. For manual downloads, choose the target language in Jellyfin's download dialog.</div>
+                        </div>
+                        <div class="inputContainer inputContainer-withDescription">
                             <input is="emby-input" type="number" id="thabitAutoMaxItems" pattern="[0-9]*" min="0" label="Maximum items per sweep (0 = no limit)" />
                             <div class="fieldDescription">Keeps a first run on a large library predictable. The task appears in Dashboard &rarr; Scheduled Tasks and can be run or cancelled there.</div>
                         </div>
@@ -149,7 +149,7 @@
 
                 function setText(selector, value) {
                     var el = document.querySelector(selector);
-                    if (el) { el.value = value || ''; }
+                    if (el) { el.value = value === null || value === undefined ? '' : String(value); }
                 }
 
                 function setChecked(selector, value) {
@@ -211,7 +211,7 @@
                         config.PythonPath = get('#thabitPythonPath').value;
                         config.AutoTaskEnabled = get('#thabitAutoEnabled').checked;
                         config.AutoTaskUseLibraryLanguages = get('#thabitAutoUseLibraryLanguages').checked;
-                        config.AutoTaskMaxItems = parseInt(get('#thabitAutoMaxItems').value, 10) || 0;
+                        config.AutoTaskMaxItems = Math.max(0, parseInt(get('#thabitAutoMaxItems').value, 10) || 0);
 
                         return ApiClient.updatePluginConfiguration(PLUGIN_ID, config)
                             .then(Dashboard.processPluginConfigurationUpdateResult)

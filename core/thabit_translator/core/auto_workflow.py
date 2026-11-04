@@ -12,7 +12,7 @@ from typing import Optional, Tuple, List
 from datetime import datetime
 
 from core.config import load_config
-from core.extract import list_embedded_subs, extract_subtitles
+from core.extract import get_sub_streams, list_embedded_subs, extract_subtitles
 from core.paths import resolve_input_path, VIDEO_EXTENSIONS
 from core.translate import translate_srt
 from providers import download_subtitle
@@ -26,6 +26,11 @@ from providers.limits import (
 from core.speech_to_text import generate_srt_from_speech
 
 _SAMPLE_RE = re.compile(r"(^|[^a-z0-9])sample([^a-z0-9]|$)", re.IGNORECASE)
+_ISO3_TO_ISO2 = {
+    "ara": "ar", "deu": "de", "eng": "en", "spa": "es", "fra": "fr",
+    "ita": "it", "jpn": "ja", "kor": "ko", "nld": "nl", "pol": "pl",
+    "por": "pt", "rus": "ru", "tur": "tr", "ukr": "uk", "zho": "zh",
+}
 
 
 def _is_video_file(path: str) -> bool:
@@ -53,9 +58,9 @@ def _is_valid_srt(path: str) -> Tuple[bool, str]:
         if not subtitles:
             return False, "Empty SRT file"
         for sub in subtitles:
-            if sub.start < sub.end:
-                return True, ""
-        return False, "Invalid timestamps"
+            if sub.start >= sub.end:
+                return False, f"Invalid timestamps at index {sub.index}"
+        return True, ""
     except Exception as e:
         return False, str(e)
 
@@ -148,6 +153,34 @@ def _guess_source_language(video_path: str) -> str:
             if re.search(pattern, filename):
                 return lang
     return "en"
+
+
+def _language_code(value: Optional[str]) -> str:
+    """Normalize an ISO code or locale to the two-letter workflow form."""
+    normalized = str(value or "").strip().replace("-", "_").split("_")[0].lower()
+    return _ISO3_TO_ISO2.get(normalized, normalized)
+
+
+def _select_embedded_stream(video_path: str, source_lang: str, target_lang: str):
+    """Choose a text track, preferring the target, configured source, then English."""
+    streams = get_sub_streams(video_path)
+    if not streams:
+        return None, None
+
+    preferred = []
+    for code in (_language_code(target_lang), _language_code(source_lang), "en"):
+        if code and code not in preferred:
+            preferred.append(code)
+
+    for wanted in preferred:
+        for stream in streams:
+            language = _language_code((stream.get("tags") or {}).get("language"))
+            if language == wanted:
+                return stream, language
+
+    stream = streams[0]
+    language = _language_code((stream.get("tags") or {}).get("language"))
+    return stream, language or _language_code(source_lang) or "en"
 
 
 def _format_output_path(input_path: str, lang: str, suffix: str = "srt") -> str:
@@ -421,23 +454,18 @@ def _run_single(
     if verbose:
         print("[AUTO] Checking for embedded subtitles...")
     
-    try:
-        import subprocess
-        result = subprocess.run(
-            ["ffprobe", "-v", "error", "-select_streams", "s",
-             "-show_entries", "stream=index,codec_name:stream_tags=language",
-             "-of", "json", video_path],
-            capture_output=True, text=True, timeout=30
-        )
-        has_embedded = result.returncode == 0 and "streams" in result.stdout and result.stdout.strip()
-    except Exception:
-        has_embedded = False
-    
     embedded_srt = None
-    if has_embedded:
+    embedded_stream, extracted_lang = _select_embedded_stream(
+        video_path, src_lang, tgt_lang
+    )
+    if embedded_stream is not None:
         if verbose:
             print("[AUTO] Attempting to extract embedded subtitle...")
-        embedded_srt = extract_subtitles(video_path, None, tgt_lang)
+        embedded_srt = extract_subtitles(
+            video_path,
+            embedded_stream.get("index"),
+            extracted_lang,
+        )
         
         if embedded_srt and os.path.exists(embedded_srt):
             is_valid, error = _is_valid_srt(embedded_srt)
@@ -446,9 +474,7 @@ def _run_single(
                 if verbose:
                     print(f"[AUTO] Extracted subtitle is valid")
                 
-                # Translate embedded subtitle
-                extracted_lang = "en"  # Most common
-                if tgt_lang != extracted_lang:
+                if _language_code(tgt_lang) != extracted_lang:
                     output_path = _format_output_path(video_path, tgt_lang)
                     success = translate_srt(embedded_srt, output_path, extracted_lang, tgt_lang)
                     if success and os.path.exists(output_path):
@@ -456,8 +482,7 @@ def _run_single(
                             print(f"[AUTO] Translated: {output_path}")
                         return output_path
                     elif verbose:
-                        print("[WARN] Translation failed, returning original")
-                        return embedded_srt
+                        print("[WARN] Translation failed; continuing to the next fallback")
                 else:
                     return embedded_srt
     
@@ -504,7 +529,9 @@ def _run_single(
     if not _confirm_stt(video_path, stt_state):
         return None
 
-    guessed_lang = _guess_source_language(video_path)
+    guessed_lang = _language_code(src_lang) or _guess_source_language(video_path)
+    if guessed_lang == "en":
+        guessed_lang = _guess_source_language(video_path)
     if verbose:
         print(f"[AUTO] Applying STT for language: {guessed_lang}")
     
