@@ -398,7 +398,7 @@ curl -H "X-Emby-Token: $TOKEN" http://localhost:8096/ThabitTranslator/status
 |------|-------|------|
 | en, en_US, en_GB | vosk-model-en-us-0.22-lgraph | ~128MB |
 | en_IN | vosk-model-small-en-in-0.4 | ~36MB |
-| ar, ar_SA | vosk-model-small-ar-0.3 | ~100MB |
+| ar, ar_SA | vosk-model-ar-mgb2-0.4 | ~318MB |
 | fr, fr_FR | vosk-model-small-fr-0.22 | ~41MB |
 | de, de_DE | vosk-model-small-de-0.15 | ~45MB |
 | es, es_ES | vosk-model-small-es-0.42 | ~39MB |
@@ -434,7 +434,7 @@ subtitle.srt → subtitle.fr.srt  (French translation)
 | Missing essential system tools | `sudo apt install ffmpeg mkvtoolnix` (mkvtoolnix recommended for MKV) |
 | Download fails or returns empty file | the tool retries by query, walks several results, validates downloads, then falls back to embedded tracks or STT |
 | Folder run slows to a crawl after ~20 files | OpenSubtitles' ~20/day account quota ran out; every remaining video falls back to STT (minutes–hours each). Stop (Ctrl+C) and re-run later — videos with a valid `<name>.<lang>.srt` are skipped, so the batch resumes |
-| STT is slow / first run slow | first run downloads the Vosk model (~40–70 MB, cached afterwards in `~/.cache/thabit_translator/vosk_models/`) or, on a fresh install, the ~1.6 GB ML stack |
+| STT is slow / first run slow | first run downloads the selected Vosk model (see the size table above, cached afterwards in `~/.cache/thabit_translator/vosk_models/`) or, on a fresh install, the ~1.6 GB ML stack |
 | Extraction fails | install mkvtoolnix for better MKV support |
 | PyPI install cannot reach the CPU torch index | the bootstrap falls back to PyPI automatically (larger download) |
 

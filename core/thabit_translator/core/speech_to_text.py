@@ -31,7 +31,7 @@ SUPPORTED_LANGUAGES = {
     "en": "vosk-model-en-us-0.22-lgraph", "en_US": "vosk-model-en-us-0.22-lgraph", "en-US": "vosk-model-en-us-0.22-lgraph",
     "en_GB": "vosk-model-en-us-0.22-lgraph", "en-GB": "vosk-model-en-us-0.22-lgraph", "en_UK": "vosk-model-en-us-0.22-lgraph", "en-UK": "vosk-model-en-us-0.22-lgraph",
     "en_IN": "vosk-model-small-en-in-0.4", "en-IN": "vosk-model-small-en-in-0.4",
-    "ar": "vosk-model-small-ar-0.3", "ar_SA": "vosk-model-small-ar-0.3",
+    "ar": "vosk-model-ar-mgb2-0.4", "ar_SA": "vosk-model-ar-mgb2-0.4",
     "fr": "vosk-model-small-fr-0.22", "fr_FR": "vosk-model-small-fr-0.22",
     "de": "vosk-model-small-de-0.15", "de_DE": "vosk-model-small-de-0.15",
     "es": "vosk-model-small-es-0.42", "es_ES": "vosk-model-small-es-0.42",
@@ -393,7 +393,7 @@ def list_available_models() -> List[Tuple[str, str, str]]:
     """Return list of (lang_code, model_name, estimated_size) for available models."""
     model_sizes = {
         "vosk-model-en-us-0.22-lgraph": "~128MB", "vosk-model-small-en-in-0.4": "~36MB",
-        "vosk-model-small-ar-0.3": "~100MB", "vosk-model-small-fr-0.22": "~41MB",
+        "vosk-model-ar-mgb2-0.4": "~318MB", "vosk-model-small-fr-0.22": "~41MB",
         "vosk-model-small-de-0.15": "~45MB", "vosk-model-small-es-0.42": "~39MB",
         "vosk-model-small-ru-0.22": "~45MB", "vosk-model-small-pt-0.3": "~31MB",
         "vosk-model-small-tr-0.3": "~35MB", "vosk-model-small-cn-0.22": "~42MB",
