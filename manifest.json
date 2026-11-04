@@ -5,15 +5,15 @@
     "owner": "mbnoimi",
     "category": "Media playback",
     "overview": "Fetch, extract and translate subtitles using the ThabitTranslator library.",
-    "description": "Adds a \"Thabit Translator\" subtitle provider to Jellyfin's per-item download menu plus a scheduled task that sweeps libraries and fills in missing subtitles. The heavy lifting (subtitle download providers, embedded-track extraction, Argos translation, Vosk speech-to-text) is done by the bundled ThabitTranslator Python library, which the plugin runs standalone: the library's sources are embedded in the plugin DLL, and it is executed with the server's python3 or, when none is installed (as in the official Jellyfin container image), a pinned portable CPython that the plugin downloads into its data folder on first use. No custom Jellyfin image is required.",
+    "description": "Adds a \"Thabit Translator\" subtitle provider to Jellyfin's per-item download menu plus a scheduled task that sweeps libraries and fills in missing subtitles. The heavy lifting (subtitle download providers, embedded-track extraction, Argos translation, Vosk speech-to-text) is done by the bundled ThabitTranslator Python library, which the plugin runs standalone: the library's sources are embedded in the plugin DLL, and it is executed with the server's python3 or, when none is installed (as in the official Jellyfin container image), a pinned portable CPython that the plugin downloads into its data folder when the plugin starts. No custom Jellyfin image is required.",
     "versions": [
       {
-        "version": "0.0.4.1",
+        "version": "0.0.4.2",
         "targetAbi": "10.11.0.0",
-        "changelog": "Vosk catalog correction: use the officially listed Apache Arabic MGB2 model, refresh its documented size, and require a catalog comparison before future releases.",
-        "sourceUrl": "https://github.com/mbnoimi/thabit-translator/releases/download/v0.0.4.1/thabit-translator-plugin_0.0.4.1.zip",
-        "checksum": "d49302e3cfc4abc294d61547ce7ce202",
-        "timestamp": "2026-11-04T14:45:29"
+        "changelog": "Automatically prepare the Python runtime when the plugin starts, including portable Python download and virtual-environment creation; retain the configuration-page button for manual retries.",
+        "sourceUrl": "https://github.com/mbnoimi/thabit-translator/releases/download/v0.0.4.2/thabit-translator-plugin_0.0.4.2.zip",
+        "checksum": "2107da7ffe646e2e8250df86f11af582",
+        "timestamp": "2026-11-04T18:55:52"
       }
     ]
   }
