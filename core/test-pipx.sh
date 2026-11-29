@@ -2,30 +2,30 @@
 #
 # Packaging test for the PyPI distribution (thabit-translator -> pipx).
 #
-# Everything happens inside Docker: the wheel is built, twine-checked, installed
+# Everything happens inside Podman: the wheel is built, twine-checked, installed
 # into a container-local pipx and smoke-tested there. The host pipx, venvs and
 # Python are never invoked - a stray installation in the user's pipx is exactly
 # what this test exists to prevent.
 #
 # Usage: src/core/test-pipx.sh    (first run downloads the ML stack, ~1.6 GB,
-#                                 cached afterwards in the docker volume
+#                                 cached afterwards in the podman volume
 #                                 "thabit-pip-cache")
 #
 set -euo pipefail
 
-cd "$(dirname "$0")"   # core/; the Docker build context is the repo root (..)
+cd "$(dirname "$0")"   # core/; the Podman build context is the repo root (..)
 
-# Project rule: packaging tests run with a clean PATH and talk only to docker.
+# Project rule: packaging tests run with a clean PATH and talk only to podman.
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 IMAGE=thabit/pipx-test:local
 CACHE_VOL=thabit-pip-cache
 
 echo "[1/2] building the test image (context: src/, credentials excluded)"
-docker build -q -f Dockerfile.pipx-test -t "$IMAGE" ..
+podman build -q -f Dockerfile.pipx-test -t "$IMAGE" ..
 
 echo "[2/2] build + install + smoke-test inside the container"
-docker run --rm -i -v "$CACHE_VOL":/root/.cache/pip "$IMAGE" bash -s <<'EOF'
+podman run --rm -i -v "$CACHE_VOL":/root/.cache/pip "$IMAGE" bash -s <<'EOF'
 set -euo pipefail
 
 cd /work/core   # where pyproject.toml lives
@@ -73,5 +73,5 @@ test "$config_path" = "/root/.config/thabit/thabit_translator.conf" \
   || { echo "FAIL: surprising config path: $config_path"; exit 1; }
 
 echo
-echo "PIPELINE-TESTS-OK - sdist, wheel, metadata, console script and module entry verified in Docker"
+echo "PIPELINE-TESTS-OK - sdist, wheel, metadata, console script and module entry verified in Podman"
 EOF

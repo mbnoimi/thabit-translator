@@ -15,7 +15,7 @@
 # different library.
 #
 # Bigger checks live next to this file:
-#   env UID=$(id -u) GID=$(id -g) docker compose run --rm plugin-test   # xunit
+#   env UID=$(id -u) GID=$(id -g) podman-compose run --rm plugin-test   # xunit
 #   python3 tests/e2e_smoke.py                                         # full HTTP e2e
 set -euo pipefail
 
@@ -28,10 +28,10 @@ cd "$(dirname "$0")"
 export MEDIA_ROOT="${MEDIA_ROOT:-$PWD/media-test}"
 
 # bash's UID is readonly, so it must be injected per-invocation via env(1).
-dc() { env UID="$(id -u)" GID="$(id -g)" docker compose "$@"; }
+pc() { env UID="$(id -u)" GID="$(id -g)" podman-compose "$@"; }
 
 echo "==> [1/3] building the plugin zip (dotnet build + jprm)"
-dc run --rm plugin-build
+pc run --rm plugin-build
 
 # Newest by mtime, not by name: alphabetical sort would pick a stale
 # 1.0.0.0 zip over a freshly built 0.0.2.x one.
@@ -55,8 +55,8 @@ rm -f "$PLUGIN_DIR/jellyfin_runner.py"
 echo "    installed into $PLUGIN_DIR"
 
 echo "==> [3/3] starting the official image (jellyfin/jellyfin:latest)"
-dc pull jellyfin >/dev/null 2>&1 || true   # tolerate offline if it is already local
-dc up -d --force-recreate jellyfin
+pc pull jellyfin >/dev/null 2>&1 || true   # tolerate offline if it is already local
+pc up -d --force-recreate jellyfin
 
 echo "==> waiting for the server on http://localhost:8096"
 code=000
@@ -67,7 +67,7 @@ for _ in $(seq 1 60); do
 done
 if [ "$code" != 200 ]; then
     echo "ERROR: server did not answer (HTTP $code); last logs:" >&2
-    dc logs --tail 40 jellyfin >&2 || true
+    pc logs --tail 40 jellyfin >&2 || true
     exit 1
 fi
 
@@ -92,7 +92,7 @@ echo "    DLL installed and matches the fresh build ($installed_md5)"
 # the log instead of grepping once.
 loaded=0
 for _ in $(seq 1 30); do
-    if dc logs --tail 300 jellyfin 2>/dev/null | grep -q "Loaded plugin: Thabit Translator"; then
+    if pc logs --tail 300 jellyfin 2>/dev/null | grep -q "Loaded plugin: Thabit Translator"; then
         loaded=1
         break
     fi

@@ -8,7 +8,7 @@ It ships in **two** forms:
 1. **CLI** — `core/`, the pipeline itself. Install it with
    [pipx](https://pipx.pypa.io/) from PyPI, or run it straight from a checkout.
 2. **Jellyfin 10.11+ plugin** — `jellyfin-plugin/`, a .NET assembly that runs that same
-   pipeline as a subprocess. It works on the stock `jellyfin/jellyfin:latest` image: when
+   pipeline as a subprocess. It works on the stock `jellyfin/jellyfin:latest` image (Docker or Podman): when
    the server has no system Python, the plugin downloads a pinned portable one itself.
 
 All commands below run from the repository root (`git clone … && cd thabit-translator`).
@@ -97,7 +97,7 @@ unzip thabit-translator-plugin_<version>.zip -d <config>/plugins/Jellyfin.Plugin
 `/var/lib/jellyfin/plugins` for the deb/rpm packages. Jellyfin discovers plugins
 from *directories* containing the assembly — a loose `.zip` is not picked up.
 
-The official Docker image works as-is: install the plugin (A or B), restart,
+The official container image (Docker or Podman) works as-is: install the plugin (A or B), restart,
 and the pipeline supplies whatever the image lacks itself (see the table).
 
 Runtime requirements for A and B:
@@ -116,7 +116,7 @@ into its data folder (`runtime/`) and uses that; set the interpreter path on the
 config page instead if you prefer a system python (`python3 -m venv` must work —
 Debian: install `python3-venv`). `ffmpeg`/`ffprobe` need no PATH setup either:
 the official image keeps them only under `/usr/lib/jellyfin-ffmpeg/`, and the
-pipeline finds them there automatically.
+pipeline finds them there automatically (works identically on Docker and Podman).
 
 The DLL carries the whole Python library with it (extracted into the plugin data
 folder on load), and the plugin automatically creates the venv and installs
