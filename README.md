@@ -392,6 +392,8 @@ curl -H "X-Emby-Token: $TOKEN" http://localhost:8096/ThabitTranslator/status
 | pt | Portuguese | ru | Russian |
 | zh | Chinese | ja | Japanese |
 | ko | Korean | tr | Turkish |
+| nl | Dutch | pl | Polish |
+| uk | Ukrainian | | |
 
 ### Speech recognition (Vosk)
 
