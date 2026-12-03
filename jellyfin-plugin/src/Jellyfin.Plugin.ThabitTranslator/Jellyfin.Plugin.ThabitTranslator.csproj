@@ -31,7 +31,8 @@
        <plugin data>/.venv_thabit). Only *.py is matched, so the real
        thabit_translator.conf credentials can never enter the DLL. -->
   <ItemGroup>
-    <ThabitLibrarySource Include="../../../core/**/*.py" />
+    <ThabitLibrarySource Include="../../../core/**/*.py"
+                         Exclude="../../../core/build/**/*.py;../../../core/thabit_translator.egg-info/**/*.py;../../../core/thabit_translator/__pycache__/**/*.py;../../../core/thabit_translator/core/__pycache__/**/*.py;../../../core/thabit_translator/providers/__pycache__/**/*.py" />
     <EmbeddedResource Include="@(ThabitLibrarySource)"
                       LogicalName="ThabitLibrary/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>

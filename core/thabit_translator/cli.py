@@ -155,7 +155,7 @@ def route_stt(args):
     success = generate_srt_from_speech(
         args.video, output_srt, lang=lang, model_name=args.model,
         max_duration_sec=args.max_duration, max_chars=args.max_chars,
-        split_on_pause=args.split_pause
+        split_on_pause=args.split_pause, config=config
     )
     print_step(1, 2, "Speech-to-Text", "done" if success else "error")
 

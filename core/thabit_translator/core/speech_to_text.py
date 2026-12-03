@@ -16,6 +16,8 @@ import re
 from pathlib import Path
 from typing import Optional, List, Tuple
 
+from core.paths import normalize_language_code
+
 # Ensure CPU mode
 os.environ["ARGOS_DEVICE_TYPE"] = "cpu"
 os.environ["CUDA_VISIBLE_DEVICES"] = ""
@@ -48,6 +50,179 @@ SUPPORTED_LANGUAGES = {
 }
 VOSK_SAMPLE_RATE = 16000
 CHUNK_SIZE = 4000
+
+# Known Vosk models per language, most accurate first. This list is deliberately
+# only used to rank models that are *already in the cache*: it lets a bigger
+# model a user downloaded (or a previous release used) win over a smaller
+# default instead of making the tool download the small model again. The model
+# actually downloaded when nothing is cached is still SUPPORTED_LANGUAGES above.
+# Source: https://github.com/alphacep/vosk-space/blob/master/models.md
+MODEL_PREFERENCE = {
+    "en": [
+        "vosk-model-en-us-0.22",
+        "vosk-model-en-us-0.42-gigaspeech",
+        "vosk-model-en-us-0.22-lgraph",
+        "vosk-model-en-us-0.21",
+        "vosk-model-small-en-us-0.15",
+    ],
+    "en_IN": ["vosk-model-en-in-0.5", "vosk-model-small-en-in-0.4"],
+    "ar": [
+        "vosk-model-ar-mgb2-0.4",
+        "vosk-model-ar-0.22-linto-1.1.0",
+        "vosk-model-small-ar-0.22",
+        "vosk-model-ar-tn-0.1-linto",
+        "vosk-model-small-ar-tn-0.1-linto",
+    ],
+    "fr": [
+        "vosk-model-fr-0.22",
+        "vosk-model-fr-0.6-linto-2.2.0",
+        "vosk-model-small-fr-0.22",
+        "vosk-model-small-fr-pguyot-0.3",
+    ],
+    "de": [
+        "vosk-model-de-0.21",
+        "vosk-model-de-tuda-0.6-900k",
+        "vosk-model-small-de-0.15",
+        "vosk-model-small-de-zamia-0.3",
+    ],
+    "es": ["vosk-model-es-0.42", "vosk-model-small-es-0.42"],
+    "ru": [
+        "vosk-model-ru-0.42",
+        "vosk-model-ru-0.22",
+        "vosk-model-ru-0.10",
+        "vosk-model-small-ru-0.22",
+    ],
+    "pt": [
+        "vosk-model-pt-fb-v0.1.1-20220516_2113",
+        "vosk-model-small-pt-0.3",
+    ],
+    "tr": ["vosk-model-small-tr-0.3"],
+    "zh": [
+        "vosk-model-cn-0.22",
+        "vosk-model-cn-kaldi-multicn-0.15",
+        "vosk-model-small-cn-0.22",
+    ],
+    "ja": ["vosk-model-ja-0.22", "vosk-model-small-ja-0.22"],
+    "ko": ["vosk-model-small-ko-0.22"],
+    "it": ["vosk-model-it-0.22", "vosk-model-small-it-0.22"],
+    "nl": [
+        "vosk-model-nl-spraakherkenning-0.6",
+        "vosk-model-nl-spraakherkenning-0.6-lgraph",
+        "vosk-model-small-nl-0.22",
+    ],
+    "pl": ["vosk-model-small-pl-0.22"],
+    "uk": [
+        "vosk-model-uk-v3",
+        "vosk-model-uk-v3-lgraph",
+        "vosk-model-small-uk-v3-small",
+        "vosk-model-small-uk-v3-nano",
+    ],
+}
+
+# Model names use a few codes that are not the project's ISO-639-1 form.
+_MODEL_CODE_ALIASES = {"cn": "zh", "vn": "vi", "kz": "kk"}
+
+
+def _is_small_model(model_name: str) -> bool:
+    return model_name.startswith("vosk-model-small-")
+
+
+def _model_languages(model_name: str) -> set:
+    """Language keys encoded in a Vosk model name ("...-en-us-..." -> en, en_US)."""
+    parts = model_name.split("-")
+    if len(parts) < 3 or parts[0] != "vosk" or parts[1] != "model":
+        return set()
+    rest = parts[2:]
+    if rest and rest[0] == "small":
+        rest = rest[1:]
+    if not rest:
+        return set()
+
+    code = _MODEL_CODE_ALIASES.get(rest[0], rest[0])
+    languages = {code}
+    if len(rest) > 1 and len(rest[1]) == 2:
+        languages.add(f"{code}_{rest[1].upper()}")
+    return languages
+
+
+def _language_keys(lang: str) -> set:
+    """Every cache key a language can match (base code plus locale)."""
+    raw = str(lang or "").strip().replace("-", "_")
+    code = normalize_language_code(raw) or raw.split("_")[0].lower()
+    keys = {code}
+    if "_" in raw:
+        locale = raw.split("_", 1)[1]
+        keys.add(f"{code}_{locale.upper()}")
+    return {key for key in keys if key}
+
+
+def _normalize_lang(lang: str) -> str:
+    """Return the cache/lookup key for a language, keeping a known locale."""
+    raw = str(lang or "").strip().replace("-", "_")
+    code = normalize_language_code(raw)
+    if not code:
+        # Vosk-specific aliases (e.g., "cn" -> "zh") before giving up.
+        alias = _MODEL_CODE_ALIASES.get(raw.split("_")[0].lower())
+        if alias:
+            code = alias
+        else:
+            return raw.lower()
+    parts = raw.lower().split("_")
+    if len(parts) > 1 and parts[0] == code:
+        return f"{code}_{parts[1].upper()}"
+    return code
+
+
+def _configured_model(config: Optional[dict]) -> str:
+    settings = (config or {}).get("settings", {})
+    return str(settings.get("stt_model", "") or "").strip().strip('"').strip("'")
+
+
+def _cached_models(cache_dir: Path, lang: str) -> List[str]:
+    """Valid model folders in the cache that belong to `lang`."""
+    if not cache_dir.is_dir():
+        return []
+    wanted = _language_keys(lang)
+    found = []
+    try:
+        entries = list(cache_dir.iterdir())
+    except OSError:
+        return []
+    for entry in entries:
+        if entry.is_dir() and _is_valid_vosk_model(entry) and (_model_languages(entry.name) & wanted):
+            found.append(entry.name)
+    return found
+
+
+def _preference_index(lang: str, model_name: str) -> int:
+    preferences = MODEL_PREFERENCE.get(_normalize_lang(lang))
+    if preferences is None:
+        preferences = MODEL_PREFERENCE.get(normalize_language_code(lang), [])
+    try:
+        return preferences.index(model_name)
+    except ValueError:
+        # Unknown models still beat a known small model, but never beat a
+        # known bigger model that is already cached.
+        return len(preferences) + (1 if _is_small_model(model_name) else 0)
+
+
+def _prefer_cached(default_model: str, cached: List[str], lang: str) -> str:
+    """Use an already-downloaded better model instead of fetching the default.
+
+    A non-small model always wins over a small default; otherwise the configured
+    default wins, then any other cached model for the language.
+    """
+    if not cached:
+        return default_model
+
+    non_small = [model for model in cached if not _is_small_model(model)]
+    if default_model in non_small:
+        return default_model
+    if non_small:
+        return min(non_small, key=lambda model: (_preference_index(lang, model), model))
+    if default_model in cached:
+        return default_model
+    return min(cached, key=lambda model: (_preference_index(lang, model), model))
 
 
 def _get_cache_dir(config: Optional[dict] = None) -> Path:
@@ -138,15 +313,31 @@ def _download_model(model_name: str, dest_path: Path) -> None:
 
 def _get_model_path(lang: str, model_name: Optional[str] = None, config: Optional[dict] = None) -> Path:
     """Resolve model path, download if needed. Returns absolute path to a valid model."""
-    lang_key = lang.strip()
-    if model_name is None:
+    lang_key = _normalize_lang(lang)
+    cache_dir = _get_cache_dir(config)
+
+    # An explicit model (CLI -m or [settings] stt_model) is never overridden.
+    explicit_model = model_name or _configured_model(config)
+    if explicit_model:
+        model_name = explicit_model
+    else:
         model_name = SUPPORTED_LANGUAGES.get(lang_key)
         if model_name is None:
-            base_lang = lang_key.split("_")[0].split("-")[0]
+            base_lang = normalize_language_code(lang_key) or lang_key.split("_")[0]
             model_name = SUPPORTED_LANGUAGES.get(base_lang, DEFAULT_MODEL_NAME)
             print(f"[INFO] Locale '{lang_key}' mapped to base model: {model_name}")
 
-    cache_dir = _get_cache_dir(config)
+        # A bigger model already in the cache must win over a small default:
+        # otherwise the tool re-downloads the small model the user replaced.
+        cached = _cached_models(cache_dir, lang_key)
+        preferred = _prefer_cached(model_name, cached, lang_key)
+        if preferred != model_name:
+            print(
+                f"[INFO] Reusing cached Vosk model for {lang_key}: "
+                f"{preferred} (default is {model_name})"
+            )
+        model_name = preferred
+
     model_path = (cache_dir / model_name).resolve()
 
     # If model exists but is invalid, delete it and re-download
@@ -206,18 +397,22 @@ def generate_srt_from_speech(
     confidence_threshold: float = 0.0,
     max_duration_sec: float = 7.0,
     max_chars: int = 80,
-    split_on_pause: float = 0.8
+    split_on_pause: float = 0.8,
+    config: Optional[dict] = None,
 ) -> bool:
     """Generate SRT subtitles from video speech using Vosk ASR."""
     if SetLogLevel:
         SetLogLevel(-1)
 
-    config = None
-    try:
-        from core.config import load_config
-        config = load_config(None)
-    except Exception:
-        pass
+    # Callers that already loaded a config (the CLI and the auto workflow) pass
+    # it in, so the model cache matches their -c/--config file instead of being
+    # re-resolved from an unrelated location.
+    if config is None:
+        try:
+            from core.config import load_config
+            config = load_config(None)
+        except Exception:
+            pass
 
     model_path = _get_model_path(lang, model_name, config)
 

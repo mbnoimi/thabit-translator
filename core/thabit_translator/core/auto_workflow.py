@@ -595,7 +595,9 @@ def _run_single(
         print(f"[AUTO] Applying STT for language: {guessed_lang}")
     
     stt_output = _format_output_path(video_path, guessed_lang, ai=True)
-    success = generate_srt_from_speech(video_path, stt_output, lang=guessed_lang)
+    success = generate_srt_from_speech(
+        video_path, stt_output, lang=guessed_lang, config=config
+    )
     
     if not success:
         print("[ERROR] STT failed")
