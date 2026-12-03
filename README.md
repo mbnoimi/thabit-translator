@@ -175,7 +175,8 @@ thabit-translator auto "/path/to/Show" --force     # redo files that already hav
 1. Try downloading a subtitle in the target language (hash → query, all providers)
 2. Try extracting embedded subtitles from the video
 3. Try downloading an English subtitle as fallback → translate
-4. Use Vosk STT as last resort → translate
+4. Reuse an existing SRT beside the video (detect its language from the name) → translate
+5. Use Vosk STT as last resort → translate
 
 **Input resolution:** if the given path does not exist, the tool matches the real
 file in the same folder and works with that instead (`Monk - S01E3.mp4` →
@@ -183,13 +184,17 @@ file in the same folder and works with that instead (`Monk - S01E3.mp4` →
 
 **Output naming:** the subtitle name always mirrors the source file exactly —
 `Monk - S01E03.mp4` produces `Monk - S01E03.ar.srt`, never a name derived from a
-mistyped input path.
+mistyped input path. Anything written by Argos or Vosk carries the **AI marker**
+before the language code, so machine-made files are easy to spot and replace:
+`Monk - S01E03.AI.ar.srt` (translated) or `Monk - S01E03.AI.en.srt` (Vosk
+transcript). Downloaded and embedded subtitles keep the plain name.
 
 **Folder mode (batch):** every video in the folder is processed in sorted order
 and each subtitle is written next to its video:
 
-- Videos that already have a valid `<name>.<lang>.srt` are **skipped**, so an
-  interrupted run can simply be re-run and continues where it stopped
+- Videos that already have a valid `<name>.<lang>.srt` or
+  `<name>.AI.<lang>.srt` are **skipped**, so an interrupted run can simply be
+  re-run and continues where it stopped
 - `--force` re-processes files that already have a subtitle
 - Hidden files and files whose name contains `sample` are ignored
 - One failing video never aborts the batch — it is reported in the summary
@@ -201,8 +206,9 @@ candidates match, `auto` takes option 1 instead of prompting — only the
 `download` command asks you to pick, and only when stdin is a terminal.
 
 **STT asks first:** when the providers have nothing (or are blocked), the file
-has no embedded track and the English download failed too, `auto` stops before
-transcribing, because STT is by far the slowest step:
+has no embedded track, the English download failed and there is no reusable SRT
+beside the video, `auto` stops before transcribing, because STT is by far the
+slowest step:
 
 ```
 Start STT? [y]es  [n]o/skip  [a]lways for this run:
@@ -216,6 +222,17 @@ of hanging, and folder mode counts those as `STT-declined`:
 ```
 [AUTO] Folder done: 12 ok, 3 skipped, 1 STT-declined, 0 failed
 ```
+
+**Existing subtitles are reused first:** before asking about STT, auto mode looks
+for an SRT beside the video, reads its language from the filename
+(`Episode.en.srt`, `Episode.AI.ar.srt`, `Episode.ara.srt`, …), and translates it
+with Argos when it is not already the target language. That avoids transcribing
+a video that already has usable subtitles.
+
+**The Vosk transcript is kept:** `Episode.AI.en.srt` stays on disk after Argos
+writes `Episode.AI.ar.srt`, so a later run can retranslate it instead of spending
+minutes or hours on STT again. When the spoken language already is the target,
+the transcript itself is the final output.
 
 ### Episode search is structured, not textual
 
@@ -274,9 +291,9 @@ video (the old "retry by query" pass repeated the identical request).
 ### Other modes
 
 ```bash
-# Translate: the one mode where you name the output yourself (-s defaults to en, -t to ar)
-thabit-translator translate input.srt output.ar.srt -s en -t ar
-thabit-translator translate movie.srt french.srt -t fr
+# Translate: name the output; the AI marker is inserted before the language
+thabit-translator translate input.srt output.ar.srt -s en -t ar   # -> output.AI.ar.srt
+thabit-translator translate movie.srt french.srt -t fr            # -> french.AI.fr.srt
 
 # Extract embedded subtitles (list first, then pick the stream index)
 thabit-translator extract "movie.mp4" -l
@@ -422,9 +439,11 @@ Subtitles are saved next to the input, with the base name matching the source
 exactly (including zero padding):
 
 ```
-movie.mp4    → movie.ar.srt     (Arabic subtitle)
-video.mkv    → video.en.srt     (English subtitle)
-subtitle.srt → subtitle.fr.srt  (French translation)
+movie.mp4    → movie.ar.srt        (downloaded Arabic subtitle)
+video.mkv    → video.en.srt        (extracted English subtitle)
+movie.mp4    → movie.AI.ar.srt     (Argos translation)
+video.mkv    → video.AI.en.srt     (Vosk transcript)
+subtitle.srt → subtitle.AI.fr.srt  (French translation)
 ```
 
 ## Troubleshooting
@@ -436,7 +455,7 @@ subtitle.srt → subtitle.fr.srt  (French translation)
 | `ModuleNotFoundError: No module named '...'` | the venv was skipped/incomplete — the bootstrap fixes it on the next run; if not, `rm -rf .venv_thabit` and rerun |
 | Missing essential system tools | `sudo apt install ffmpeg mkvtoolnix` (mkvtoolnix recommended for MKV) |
 | Download fails or returns empty file | the tool retries by query, walks several results, validates downloads, then falls back to embedded tracks or STT |
-| Folder run slows to a crawl after ~20 files | OpenSubtitles' ~20/day account quota ran out; every remaining video falls back to STT (minutes–hours each). Stop (Ctrl+C) and re-run later — videos with a valid `<name>.<lang>.srt` are skipped, so the batch resumes |
+| Folder run slows to a crawl after ~20 files | OpenSubtitles' ~20/day account quota ran out; every remaining video falls back to STT (minutes–hours each). Stop (Ctrl+C) and re-run later — videos with a valid `<name>.<lang>.srt` or `<name>.AI.<lang>.srt` are skipped, so the batch resumes |
 | STT is slow / first run slow | first run downloads the selected Vosk model (see the size table above, cached afterwards in `~/.cache/thabit_translator/vosk_models/`) or, on a fresh install, the ~1.6 GB ML stack |
 | Extraction fails | install mkvtoolnix for better MKV support |
 | PyPI install cannot reach the CPU torch index | the bootstrap falls back to PyPI automatically (larger download) |

@@ -13,7 +13,13 @@ from datetime import datetime
 
 from core.config import load_config
 from core.extract import get_sub_streams, list_embedded_subs, extract_subtitles
-from core.paths import resolve_input_path, VIDEO_EXTENSIONS
+from core.paths import (
+    resolve_input_path,
+    VIDEO_EXTENSIONS,
+    find_existing_subtitle,
+    format_output_path,
+    subtitle_language,
+)
 from core.translate import translate_srt
 from providers import download_subtitle
 from providers.opensubtitles import quota_exhausted, quota_reset_label
@@ -183,10 +189,11 @@ def _select_embedded_stream(video_path: str, source_lang: str, target_lang: str)
     return stream, language or _language_code(source_lang) or "en"
 
 
-def _format_output_path(input_path: str, lang: str, suffix: str = "srt") -> str:
-    """Generate output path next to input file."""
-    base = os.path.splitext(input_path)[0]
-    return f"{base}.{lang}.{suffix}"
+def _format_output_path(
+    input_path: str, lang: str, suffix: str = "srt", ai: bool = False
+) -> str:
+    """Generate an output path next to the input file."""
+    return format_output_path(input_path, lang, suffix=suffix, ai=ai)
 
 
 def run_auto_mode(
@@ -274,17 +281,26 @@ def _run_folder(
     failures = []
 
     for index, video in enumerate(videos, 1):
-        output_path = _format_output_path(video, tgt_lang)
-        if not force and os.path.exists(output_path):
-            is_valid, _ = _is_valid_srt(output_path)
-            if is_valid:
-                if verbose:
-                    print(
-                        f"[AUTO] [{index}/{total}] SKIP (exists): "
-                        f"{os.path.basename(output_path)}"
-                    )
-                skipped += 1
-                continue
+        # A downloaded target subtitle keeps the plain name; a translated/STT one
+        # carries the AI marker. Either is a finished result for this video.
+        output_candidates = (
+            _format_output_path(video, tgt_lang),
+            _format_output_path(video, tgt_lang, ai=True),
+        )
+        if not force:
+            existing_output = next(
+                (path for path in output_candidates if os.path.exists(path)), None
+            )
+            if existing_output:
+                is_valid, _ = _is_valid_srt(existing_output)
+                if is_valid:
+                    if verbose:
+                        print(
+                            f"[AUTO] [{index}/{total}] SKIP (exists): "
+                            f"{os.path.basename(existing_output)}"
+                        )
+                    skipped += 1
+                    continue
 
         if verbose:
             print(f"[AUTO] [{index}/{total}] {os.path.basename(video)}")
@@ -385,10 +401,15 @@ def _run_single(
     
     # Case 1: Input is already a subtitle file - just translate it
     if is_subtitle:
+        detected_lang = subtitle_language(input_path)
+        if detected_lang and detected_lang == _language_code(tgt_lang):
+            if verbose:
+                print(f"[AUTO] Subtitle already in {tgt_lang}: {input_path}")
+            return input_path
         if verbose:
             print("[AUTO] Input is a subtitle file, translating...")
-        output_path = _format_output_path(input_path, tgt_lang)
-        src_lang_clean = src_lang.split("_")[0].split("-")[0]
+        output_path = _format_output_path(input_path, tgt_lang, ai=True)
+        src_lang_clean = detected_lang or _language_code(src_lang)
         success = translate_srt(input_path, output_path, src_lang_clean, tgt_lang)
         if success and os.path.exists(output_path):
             if verbose:
@@ -475,7 +496,7 @@ def _run_single(
                     print(f"[AUTO] Extracted subtitle is valid")
                 
                 if _language_code(tgt_lang) != extracted_lang:
-                    output_path = _format_output_path(video_path, tgt_lang)
+                    output_path = _format_output_path(video_path, tgt_lang, ai=True)
                     success = translate_srt(embedded_srt, output_path, extracted_lang, tgt_lang)
                     if success and os.path.exists(output_path):
                         if verbose:
@@ -516,7 +537,7 @@ def _run_single(
             else:
                 if verbose:
                     print("[AUTO] English subtitle valid, translating...")
-                output_path = _format_output_path(video_path, tgt_lang)
+                output_path = _format_output_path(video_path, tgt_lang, ai=True)
                 success = translate_srt(dl_eng, output_path, "en", tgt_lang)
                 if success and os.path.exists(output_path):
                     if verbose:
@@ -525,7 +546,45 @@ def _run_single(
                 print("[ERROR] Translation failed")
                 return None
     
-    # Step 4: Use STT as last resort (only after the user agrees)
+    # Step 4: Reuse an existing subtitle beside the video before spending minutes
+    # on STT. Its language comes from the filename (e.g. "Episode.en.srt").
+    if verbose:
+        print("[AUTO] Checking for an existing subtitle beside the video...")
+
+    existing_path, existing_lang = find_existing_subtitle(
+        video_path, tgt_lang, src_lang
+    )
+    already_tried = bool(
+        existing_path
+        and embedded_srt
+        and os.path.abspath(existing_path) == os.path.abspath(embedded_srt)
+    )
+    if existing_path and not already_tried:
+        is_valid, error = _is_valid_srt(existing_path)
+        if is_valid:
+            if _language_code(existing_lang) == _language_code(tgt_lang):
+                if verbose:
+                    print(f"[AUTO] Using existing subtitle: {existing_path}")
+                return existing_path
+
+            output_path = _format_output_path(video_path, tgt_lang, ai=True)
+            if verbose:
+                print(
+                    f"[AUTO] Found existing {existing_lang} subtitle: "
+                    f"{existing_path}"
+                )
+                print(f"[AUTO] Translating to {tgt_lang}...")
+            if translate_srt(existing_path, output_path, existing_lang, tgt_lang):
+                if os.path.exists(output_path):
+                    if verbose:
+                        print(f"[AUTO] Translated: {output_path}")
+                    return output_path
+            if verbose:
+                print("[WARN] Translating the existing subtitle failed; continuing")
+        elif verbose:
+            print(f"[AUTO] Existing subtitle invalid: {error}")
+
+    # Step 5: Use STT as last resort (only after the user agrees)
     if not _confirm_stt(video_path, stt_state):
         return None
 
@@ -535,7 +594,7 @@ def _run_single(
     if verbose:
         print(f"[AUTO] Applying STT for language: {guessed_lang}")
     
-    stt_output = _format_output_path(video_path, guessed_lang)
+    stt_output = _format_output_path(video_path, guessed_lang, ai=True)
     success = generate_srt_from_speech(video_path, stt_output, lang=guessed_lang)
     
     if not success:
@@ -543,10 +602,17 @@ def _run_single(
         return None
     
     if verbose:
-        print(f"[AUTO] STT completed: {stt_output}")
+        print(f"[AUTO] STT completed (kept): {stt_output}")
+
+    if _language_code(guessed_lang) == _language_code(tgt_lang):
+        # The transcript already is the requested language. Translating it onto
+        # itself would leave only one file, so keep the Vosk output as the result.
+        return stt_output
+
+    if verbose:
         print(f"[AUTO] Translating to {tgt_lang}...")
     
-    output_path = _format_output_path(video_path, tgt_lang)
+    output_path = _format_output_path(video_path, tgt_lang, ai=True)
     success = translate_srt(stt_output, output_path, guessed_lang, tgt_lang)
     
     if success and os.path.exists(output_path):
@@ -554,5 +620,7 @@ def _run_single(
             print(f"[AUTO] Translated: {output_path}")
         return output_path
     
-    print("[ERROR] Translation failed")
+    # The STT transcript is intentionally left on disk so a later run can
+    # translate it instead of transcribing the whole video again.
+    print(f"[ERROR] Translation failed (STT file kept: {stt_output})")
     return None

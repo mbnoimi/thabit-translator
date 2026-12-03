@@ -7,7 +7,11 @@ import sys
 import os
 import shlex
 
-from core.paths import resolve_input_path
+from core.paths import (
+    format_output_path,
+    normalize_language_code,
+    resolve_input_path,
+)
 
 class TermColors:
     RESET = "\033[0m"
@@ -76,10 +80,11 @@ def print_sep():
 def route_translate(args):
     from core.translate import translate_srt
     args.input = resolve_input_path(args.input)
+    output_path = format_output_path(args.output, args.tgt, ai=True)
     print_step(1, 1, "Translating subtitles", "running")
-    translate_srt(args.input, args.output, args.src, args.tgt)
+    translate_srt(args.input, output_path, args.src, args.tgt)
     print_step(1, 1, "Translating subtitles", "done")
-    print_path(args.output, "Output")
+    print_path(output_path, "Output")
 
 def route_extract(args):
     from core.config import load_config
@@ -135,8 +140,7 @@ def route_stt(args):
     lang = args.src or config["settings"].get("default_source_lang", "en")
     lang = lang.strip().strip('"').strip("'")
 
-    base_name = args.video.rsplit(".", 1)[0]
-    output_srt = f"{base_name}.{lang}.srt"
+    output_srt = format_output_path(args.video, lang, ai=True)
 
     print_step(1, 2, "Speech-to-Text", "running")
     print_keyval("Input", args.video)
@@ -159,8 +163,12 @@ def route_stt(args):
         print_path(output_srt, "Generated")
 
     if success and args.tgt:
+        if normalize_language_code(args.tgt) == normalize_language_code(lang):
+            # Already in the requested language; keep the Vosk output as the result.
+            print_path(output_srt, "Output")
+            return
         print_step(2, 2, f"Translating to {args.tgt}", "running")
-        final_srt = f"{base_name}.{args.tgt}.srt"
+        final_srt = format_output_path(args.video, args.tgt, ai=True)
         src_lang_clean = lang.split("_")[0].split("-")[0]
         translate_srt(output_srt, final_srt, src_lang_clean, args.tgt)
         print_step(2, 2, f"Translating to {args.tgt}", "done")

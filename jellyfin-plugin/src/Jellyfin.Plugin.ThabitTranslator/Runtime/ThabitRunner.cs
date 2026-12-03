@@ -113,6 +113,37 @@ public sealed class ThabitRunner
                 var stagedPath = Path.Combine(stagingDir, Path.GetFileName(job.VideoPath));
                 File.CreateSymbolicLink(stagedPath, job.VideoPath);
                 runPath = stagedPath;
+
+                // Copy existing sibling SRTs too, so auto mode can translate one
+                // instead of falling back to STT. Copies (not symlinks) are tiny and
+                // keep a write inside staging from ever touching the real subtitle.
+                var videoFolder = Path.GetDirectoryName(job.VideoPath);
+                var videoStem = Path.GetFileNameWithoutExtension(job.VideoPath);
+                if (!string.IsNullOrEmpty(videoFolder) && !string.IsNullOrEmpty(videoStem))
+                {
+                    foreach (var subtitle in Directory.EnumerateFiles(videoFolder))
+                    {
+                        if (!subtitle.EndsWith(".srt", StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
+                        var subtitleName = Path.GetFileName(subtitle);
+                        if (!subtitleName.StartsWith(videoStem + ".", StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
+                        try
+                        {
+                            File.Copy(subtitle, Path.Combine(stagingDir, subtitleName));
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        {
+                            _logger.LogWarning(ex, "Could not copy existing subtitle {Subtitle} into staging", subtitle);
+                        }
+                    }
+                }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
             {
