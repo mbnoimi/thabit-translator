@@ -10,7 +10,11 @@ from pathlib import Path
 from typing import Optional, Tuple, List
 from datetime import datetime
 
-from core.config import load_config
+from core.config import (
+    load_config,
+    default_source_language,
+    default_target_language,
+)
 from core.extract import get_sub_streams, list_embedded_subs, extract_subtitles
 from core.paths import (
     resolve_input_path,
@@ -127,14 +131,13 @@ def _is_synced_subtitle(srt_path: str, video_path: Optional[str] = None) -> Tupl
 
 
 def _get_target_language(config: dict) -> str:
-    """Get target language from config or default."""
-    return config.get("opensubtitles", {}).get("default_language", 
-           config.get("settings", {}).get("default_target_lang", "ar"))
+    """Get the configured target language."""
+    return default_target_language(config)
 
 
 def _get_source_language(config: dict) -> str:
-    """Get source language from config or default."""
-    return config.get("settings", {}).get("default_source_lang", "en")
+    """Get the configured source language."""
+    return default_source_language(config)
 
 
 def _guess_source_language(video_path: str) -> str:

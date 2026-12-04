@@ -426,6 +426,11 @@ cache_dir = "~/.cache/thabit_translator"
 enabled = opensubtitles,subdl,subsource
 ```
 
+`default_source_lang` and `default_target_lang` are used by `translate`,
+`download`, `stt` and `auto` whenever the matching `-s/--src` or `-t/--tgt`
+flag is omitted. `[opensubtitles] default_language` remains a fallback for the
+target language when `default_target_lang` is not set.
+
 Get API keys from:
 
 - **OpenSubtitles**: https://www.opensubtitles.com/ (free account)

@@ -14,7 +14,12 @@ from datetime import datetime, timezone
 from importlib import metadata, util
 from pathlib import Path
 
-from core.config import load_config, resolve_config_path
+from core.config import (
+    default_source_language,
+    default_target_language,
+    load_config,
+    resolve_config_path,
+)
 
 
 def package_version():
@@ -132,12 +137,8 @@ def print_info(config_path=None):
     exists = bool(path and os.path.exists(path))
 
     settings = config.get("settings", {})
-    source = str(settings.get("default_source_lang", "en") or "en")
-    target = str(
-        config.get("opensubtitles", {}).get("default_language")
-        or settings.get("default_target_lang", "ar")
-        or "ar"
-    )
+    source = default_source_language(config)
+    target = default_target_language(config)
 
     print()
     print("Thabit Translator - current setup")

@@ -20,8 +20,9 @@ artifacts:
   - Jellyfin.Plugin.ThabitTranslator.dll
 changelog: >
   0.0.6.0: Quiet startup when verbose is off, -y/--yes for Auto and STT prompts,
-  a read-only --info setup summary, and ffsubsync alignment of non-hash
-  downloads tagged .synced/.nosync.
+  a read-only --info setup summary, config-backed default languages for
+  translate/download/STT, and ffsubsync alignment of non-hash downloads
+  tagged .synced/.nosync.
   0.0.5.0: AI output tagging (<stem>.AI.<lang>.srt), reuse sibling SRTs before
   falling back to STT, preserve Vosk transcripts for re-translation, fix cached
   Vosk model reuse so bigger downloaded models win over small defaults, and

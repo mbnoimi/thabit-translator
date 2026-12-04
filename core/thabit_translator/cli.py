@@ -78,20 +78,24 @@ def print_sep():
     print(f"{TermColors.DIM}{'─' * 60}{TermColors.RESET}")
 
 def route_translate(args):
+    from core.config import load_config, default_source_language, default_target_language
     from core.translate import translate_srt
+    config = load_config(args.config)
+    src_lang = args.src or default_source_language(config)
+    tgt_lang = args.tgt or default_target_language(config)
     args.input = resolve_input_path(args.input)
-    output_path = format_output_path(args.output, args.tgt, ai=True)
+    output_path = format_output_path(args.output, tgt_lang, ai=True)
     print_step(1, 1, "Translating subtitles", "running")
-    translate_srt(args.input, output_path, args.src, args.tgt)
+    translate_srt(args.input, output_path, src_lang, tgt_lang)
     print_step(1, 1, "Translating subtitles", "done")
     print_path(output_path, "Output")
 
 def route_extract(args):
-    from core.config import load_config
+    from core.config import load_config, default_source_language
     from core.extract import list_embedded_subs, extract_subtitles
     args.video = resolve_input_path(args.video)
     config = load_config(args.config)
-    lang_hint = args.src or config["settings"].get("default_source_lang", "en")
+    lang_hint = args.src or default_source_language(config)
     
     print_step(1, 1, "Extracting subtitles", "running")
     if args.list:
@@ -106,12 +110,12 @@ def route_extract(args):
 
 def route_download(args):
     from providers import download_subtitle
-    from core.config import load_config
+    from core.config import load_config, default_target_language
     from core.prompts import assume_yes
     from core.sync import sync_subtitle
     args.video = resolve_input_path(args.video)
     config = load_config(args.config)
-    lang = args.tgt or config["opensubtitles"].get("default_language", "ar")
+    lang = args.tgt or default_target_language(config)
     provider_list = [args.provider.strip()] if args.provider else None
     
     print_step(1, 1, "Downloading subtitles", "running")
@@ -146,11 +150,11 @@ def route_download(args):
 def route_stt(args):
     from core.speech_to_text import generate_srt_from_speech
     from core.translate import translate_srt
-    from core.config import load_config
+    from core.config import load_config, default_source_language
     from core.prompts import confirm_stt
     args.video = resolve_input_path(args.video)
     config = load_config(args.config)
-    lang = args.src or config["settings"].get("default_source_lang", "en")
+    lang = args.src or default_source_language(config)
     lang = lang.strip().strip('"').strip("'")
 
     output_srt = format_output_path(args.video, lang, ai=True)
@@ -354,8 +358,9 @@ def build_parser():
     _add_yes_flag(p_translate)
     p_translate.add_argument("input", help="Input SRT file path")
     p_translate.add_argument("output", help="Output SRT file path")
-    p_translate.add_argument("-s", "--src", default="en", help="Source language code (default: en)")
-    p_translate.add_argument("-t", "--tgt", default="ar", help="Target language code (default: ar)")
+    p_translate.add_argument("-s", "--src", default=None, help="Source language code (default: from config)")
+    p_translate.add_argument("-t", "--tgt", default=None, help="Target language code (default: from config)")
+    p_translate.add_argument("-c", "--config", default=None, help="Config file path")
 
     p_extract = subparsers.add_parser("extract", help="List or extract embedded subtitles from video")
     _add_yes_flag(p_extract)
@@ -380,7 +385,7 @@ def build_parser():
     p_stt = subparsers.add_parser("stt", help="Generate subtitles from video speech (AI STT)")
     _add_yes_flag(p_stt)
     p_stt.add_argument("video", help="Video file path")
-    p_stt.add_argument("-s", "--src", default=None, help="Source language for STT (default: en)")
+    p_stt.add_argument("-s", "--src", default=None, help="Source language for STT (default: from config)")
     p_stt.add_argument("-m", "--model", default=None, help="Specific Vosk model name")
     p_stt.add_argument("-t", "--tgt", default=None, help="Target language for post-STT translation")
     p_stt.add_argument("--max-duration", type=float, default=7.0, help="Max subtitle duration in seconds (default: 7.0)")

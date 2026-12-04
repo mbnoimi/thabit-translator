@@ -144,7 +144,9 @@ def load_config(config_path=None, create=True, announce=True):
         'subsource': {'api_key': ''},
         'settings': {
             'default_source_lang': 'en',
-            'default_target_lang': 'ar',
+            # Empty means "not configured": default_target_language() then
+            # falls back to [opensubtitles] default_language, then Arabic.
+            'default_target_lang': '',
             'verbose': False,
             'cache_dir': os.path.expanduser('~/.cache/thabit_translator'),
             'last_folder': None,
@@ -187,6 +189,33 @@ def load_config(config_path=None, create=True, announce=True):
             print(f"[WARN] Failed to parse config: {e}. Using defaults.")
     default_config['_config_path'] = config_path
     return default_config
+
+
+def default_source_language(config):
+    """Source language for modes that did not get an explicit flag.
+
+    ``[settings] default_source_lang`` is authoritative; English is the
+    built-in fallback when the key is missing or blank.
+    """
+    value = config.get('settings', {}).get('default_source_lang')
+    value = str(value or '').strip().strip('"').strip("'")
+    return value or 'en'
+
+
+def default_target_language(config):
+    """Target language for modes that did not get an explicit flag.
+
+    ``[settings] default_target_lang`` is authoritative, then the legacy
+    ``[opensubtitles] default_language``, then Arabic.
+    """
+    value = (
+        config.get('settings', {}).get('default_target_lang')
+        or config.get('opensubtitles', {}).get('default_language')
+        or ''
+    )
+    value = str(value).strip().strip('"').strip("'")
+    return value or 'ar'
+
 
 def extract_imdb_id(text):
     import re
