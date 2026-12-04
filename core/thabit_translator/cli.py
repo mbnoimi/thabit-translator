@@ -84,7 +84,7 @@ def route_translate(args):
     src_lang = args.src or default_source_language(config)
     tgt_lang = args.tgt or default_target_language(config)
     args.input = resolve_input_path(args.input)
-    output_path = format_output_path(args.output, tgt_lang, ai=True)
+    output_path = format_output_path(args.input, tgt_lang, ai=True)
     print_step(1, 1, "Translating subtitles", "running")
     translate_srt(args.input, output_path, src_lang, tgt_lang)
     print_step(1, 1, "Translating subtitles", "done")
