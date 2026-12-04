@@ -4,7 +4,6 @@ Auto Mode - Full workflow that consumes all other modes and commands.
 Based on the flowchart in auto_mode.md
 """
 import os
-import sys
 import re
 import srt
 from pathlib import Path
@@ -19,6 +18,8 @@ from core.paths import (
     find_existing_subtitle,
     format_output_path,
     subtitle_language,
+    NOSYNC_TAG,
+    SYNCED_TAG,
 )
 from core.translate import translate_srt
 from providers import download_subtitle
@@ -30,6 +31,8 @@ from providers.limits import (
     label as provider_label,
 )
 from core.speech_to_text import generate_srt_from_speech
+from core.prompts import confirm_stt
+from core.sync import sync_subtitle
 
 _SAMPLE_RE = re.compile(r"(^|[^a-z0-9])sample([^a-z0-9]|$)", re.IGNORECASE)
 _ISO3_TO_ISO2 = {
@@ -190,10 +193,16 @@ def _select_embedded_stream(video_path: str, source_lang: str, target_lang: str)
 
 
 def _format_output_path(
-    input_path: str, lang: str, suffix: str = "srt", ai: bool = False
+    input_path: str,
+    lang: str,
+    suffix: str = "srt",
+    ai: bool = False,
+    sync_tag: Optional[str] = None,
 ) -> str:
     """Generate an output path next to the input file."""
-    return format_output_path(input_path, lang, suffix=suffix, ai=ai)
+    return format_output_path(
+        input_path, lang, suffix=suffix, ai=ai, sync_tag=sync_tag
+    )
 
 
 def run_auto_mode(
@@ -201,7 +210,7 @@ def run_auto_mode(
     config_path: Optional[str] = None,
     target_lang: Optional[str] = None,
     source_lang: Optional[str] = None,
-    verbose: bool = True,
+    verbose: bool = False,
     force: bool = False,
     stt: str = "ask",
 ) -> Optional[str]:
@@ -282,10 +291,12 @@ def _run_folder(
 
     for index, video in enumerate(videos, 1):
         # A downloaded target subtitle keeps the plain name; a translated/STT one
-        # carries the AI marker. Either is a finished result for this video.
+        # carries the AI marker. A release-approximate download gets a sync tag.
         output_candidates = (
             _format_output_path(video, tgt_lang),
             _format_output_path(video, tgt_lang, ai=True),
+            _format_output_path(video, tgt_lang, sync_tag=SYNCED_TAG),
+            _format_output_path(video, tgt_lang, sync_tag=NOSYNC_TAG),
         )
         if not force:
             existing_output = next(
@@ -335,49 +346,31 @@ def _confirm_stt(video_path: str, stt_state: dict) -> bool:
     """Ask before starting STT, which is by far the slowest path in auto mode.
 
     Reached only when providers produced nothing and there is no embedded track.
-    Answer on a terminal: y (run), n/Enter (skip), a (run now and for the rest of
-    the run). Without a terminal the video is skipped instead of blocking.
+    The shared prompt handles y/n/a, -y/--yes, --stt yes/no and the no-terminal
+    case; this wrapper adds the auto-mode context and per-run counters.
     """
     name = os.path.basename(video_path)
-    policy = stt_state.get("policy", "ask")
-
-    def _skip(reason: str) -> bool:
-        print(f"[AUTO] STT skipped ({reason}): {name}")
-        stt_state["declined"] += 1
-        return False
-
-    if policy == "no":
-        return _skip("--stt no")
-    if policy == "yes" or stt_state.get("always"):
-        return True
-    if not sys.stdin.isatty():
-        return _skip("no terminal to ask (use --stt yes to force it)")
-
     blocked = [provider_label(p) for p in blocked_providers("limit")]
     cause = f" ({', '.join(blocked)} over a limit)" if blocked else ""
-    print(f"\n[AUTO] No subtitle for {name}: providers had nothing{cause}")
-    print("[AUTO]   and the file has no embedded track.")
-    print("[AUTO] STT (Vosk) would transcribe the audio on CPU - the slowest step.")
-    while True:
-        try:
-            print(
-                "Start STT? [y]es  [n]o/skip  [a]lways for this run: ",
-                end="",
-                flush=True,
-            )
-            answer = input().strip().lower()
-        except (EOFError, KeyboardInterrupt):
-            print()
-            return _skip("cancelled")
-        if answer in ("y", "yes"):
-            return True
-        if answer in ("", "n", "no"):
-            return _skip("declined")
-        if answer in ("a", "always", "all"):
-            stt_state["always"] = True
-            print("[AUTO] STT will run without asking for the rest of this run")
-            return True
-        print("Please answer y, n or a.")
+    intro = (
+        f"\n[AUTO] No subtitle for {name}: providers had nothing{cause}\n"
+        "[AUTO]   and the file has no embedded track.\n"
+        "[AUTO] STT (Vosk) would transcribe the audio on CPU - the slowest step."
+    )
+
+    run, always_now = confirm_stt(
+        video_path,
+        policy=stt_state.get("policy", "ask"),
+        always=stt_state.get("always", False),
+        tag="AUTO",
+        intro=intro,
+    )
+    if always_now:
+        stt_state["always"] = True
+        print("[AUTO] STT will run without asking for the rest of this run")
+    if not run:
+        stt_state["declined"] += 1
+    return run
 
 
 def _run_single(
@@ -426,10 +419,11 @@ def _run_single(
     if verbose:
         print("[AUTO] Checking for downloadable subtitles...")
     
-    dl_path = download_subtitle(
+    dl_info = download_subtitle(
         video_path, config, tgt_lang, None, True, None, None, True,
-        interactive=False,
+        interactive=False, with_info=True,
     )
+    dl_path = dl_info.path if dl_info else None
     
     if dl_path and os.path.exists(dl_path):
         # Validate downloaded subtitle is not empty
@@ -451,7 +445,13 @@ def _run_single(
                 os.remove(dl_path)
                 dl_path = None
             else:
-                # Downloaded subtitle is already in target language, no need to translate
+                # Exact hash matches already share the video's timing; anything
+                # else is release-approximate and gets ffsubsync + a tag.
+                if not dl_info.hash_match:
+                    dl_path = sync_subtitle(
+                        video_path, dl_path, tgt_lang, verbose=verbose
+                    ).path
+                # Downloaded subtitle is already in target language
                 return dl_path
     
     # Say out loud when a provider limit - not "no subtitles" - is what blocked us
@@ -511,8 +511,11 @@ def _run_single(
     if verbose:
         print("[AUTO] Trying English subtitle...")
     
-    dl_eng = download_subtitle(video_path, config, "en", None, True, None, None, True,
-                               interactive=False)
+    dl_eng_info = download_subtitle(
+        video_path, config, "en", None, True, None, None, True,
+        interactive=False, with_info=True,
+    )
+    dl_eng = dl_eng_info.path if dl_eng_info else None
 
     
     if dl_eng and os.path.exists(dl_eng):
@@ -537,6 +540,10 @@ def _run_single(
             else:
                 if verbose:
                     print("[AUTO] English subtitle valid, translating...")
+                if not dl_eng_info.hash_match:
+                    dl_eng = sync_subtitle(
+                        video_path, dl_eng, "en", verbose=verbose
+                    ).path
                 output_path = _format_output_path(video_path, tgt_lang, ai=True)
                 success = translate_srt(dl_eng, output_path, "en", tgt_lang)
                 if success and os.path.exists(output_path):

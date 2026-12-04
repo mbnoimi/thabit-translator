@@ -90,9 +90,58 @@ The tool uses an INI-style configuration file: `thabit_translator.conf`.
 
 A template is available at `src/core/thabit_translator/thabit_translator.conf.template`.
 
+## Updating the Vosk model list
+
+The speech-to-text model names live in
+`core/thabit_translator/core/speech_to_text.py` and must match the official
+catalog. The list changes over time (models get renamed, replaced or removed),
+so re-check it **before every release and whenever an STT download 404s**.
+
+The catalog is:
+<https://github.com/alphacep/vosk-space/blob/master/models.md>
+
+Procedure:
+
+1. Open the catalog and note the current model folder name for every language
+   you support. The download URL is always
+   `https://alphacephei.com/vosk/models/<model>.zip` (see `_download_model()`),
+   so the folder name in the catalog must equal the name in this repository.
+2. Compare the catalog with `SUPPORTED_LANGUAGES` — that dict is the model
+   **downloaded by default** for each language code, including locale aliases
+   (`en`, `en_US`, `en-GB`, …). Replace missing or stale names here first.
+3. Compare `MODEL_PREFERENCE` — that dict ranks models that are already cached,
+   most accurate first. It never triggers a download, but it lets a larger
+   user-downloaded model win over the small default. Keep the default from
+   `SUPPORTED_LANGUAGES` somewhere in its language list, and remove names that
+   no longer exist in the catalog.
+4. Keep the aliases consistent: every key in `SUPPORTED_LANGUAGES` should
+   normalize to the same language as its `MODEL_PREFERENCE` bucket
+   (`en_US`, `en-US`, `en_UK` all use the `en` list). `_MODEL_CODE_ALIASES`
+   (`cn` → `zh`, `vn` → `vi`, `kz` → `kk`) exists because Vosk uses a few
+   non-ISO folder prefixes; update it only when the catalog introduces one.
+5. Update the size table in `README.md` if a default model changed, and record
+   the refresh in the release notes/changelog.
+6. Verify without downloading a model:
+   ```bash
+   python3 -m thabit_translator --info        # shows the default model for the source language
+   python3 - <<'PY'
+   import sys; sys.path.insert(0, "core/thabit_translator")
+   from core.speech_to_text import SUPPORTED_LANGUAGES, MODEL_PREFERENCE
+   for code, model in SUPPORTED_LANGUAGES.items():
+       bucket = MODEL_PREFERENCE.get(code.split("_")[0].split("-")[0], [])
+       assert model in bucket, (code, model, bucket)
+   print("model mappings consistent")
+   PY
+   ```
+
+`--info` also lists the models already cached under
+`~/.cache/thabit_translator/vosk_models/` with a valid/invalid flag and size, so
+you can confirm a download without starting a transcription.
+
 ## Important Notes
 
-- **ML Stack Bootstrap:** The first run of the CLI or the plugin will download approximately 1.6 GB of machine learning models (Argos Translate, Vosk, PyTorch CPU). This is handled automatically to keep the initial installation lightweight.
+- **ML Stack Bootstrap:** The first run of the CLI or the plugin will download approximately 1.6 GB of machine learning models (Argos Translate, Vosk, PyTorch CPU, ffsubsync). This is handled automatically to keep the initial installation lightweight.
+- **Subtitle sync:** downloaded subtitles that were not an exact file-hash match are aligned with `ffsubsync` (`core/sync.py`) and named `.synced`/`.nosync`. The wrapper never raises: a failure keeps the original timing and tags the file. Test it without a provider by calling `sync_subtitle()` on a known-offset SRT, or inject a small fake `ffsubsync` module for the success/failure branches.
 - **SELinux:** When using Podman, volume mounts in `podman-compose.yml` use the `:Z` flag to ensure correct SELinux labeling for rootless operation.
 - **Environment Variables:**
   - `UID`/`GID`: Used by testing scripts to set correct file ownership for bind mounts.

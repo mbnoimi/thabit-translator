@@ -69,7 +69,6 @@ MODEL_PREFERENCE = {
     "ar": [
         "vosk-model-ar-mgb2-0.4",
         "vosk-model-ar-0.22-linto-1.1.0",
-        "vosk-model-small-ar-0.22",
         "vosk-model-ar-tn-0.1-linto",
         "vosk-model-small-ar-tn-0.1-linto",
     ],
@@ -237,6 +236,30 @@ def _get_cache_dir(config: Optional[dict] = None) -> Path:
 def _is_valid_vosk_model(model_dir: Path) -> bool:
     """Return True if model_dir contains a valid Vosk model (conf/model.conf)."""
     return (model_dir / "conf" / "model.conf").exists()
+
+
+def get_model_cache_dir(config: Optional[dict] = None) -> Path:
+    """Public accessor for the Vosk model cache directory (no side effects)."""
+    return _get_cache_dir(config)
+
+
+def list_cached_models(config: Optional[dict] = None) -> List[Tuple[str, bool]]:
+    """Return (name, valid) for every model folder in the Vosk cache.
+
+    Read-only: it never downloads or deletes anything. Used by ``--info``.
+    """
+    cache_dir = _get_cache_dir(config)
+    if not cache_dir.is_dir():
+        return []
+    try:
+        entries = sorted(cache_dir.iterdir(), key=lambda entry: entry.name)
+    except OSError:
+        return []
+    return [
+        (entry.name, _is_valid_vosk_model(entry))
+        for entry in entries
+        if entry.is_dir()
+    ]
 
 
 def _download_model(model_name: str, dest_path: Path) -> None:

@@ -107,6 +107,8 @@ def route_extract(args):
 def route_download(args):
     from providers import download_subtitle
     from core.config import load_config
+    from core.prompts import assume_yes
+    from core.sync import sync_subtitle
     args.video = resolve_input_path(args.video)
     config = load_config(args.config)
     lang = args.tgt or config["opensubtitles"].get("default_language", "ar")
@@ -117,7 +119,7 @@ def route_download(args):
     if args.query:
         print_keyval("Query", args.query)
     
-    result = download_subtitle(
+    info = download_subtitle(
         args.video,
         config,
         lang,
@@ -126,7 +128,17 @@ def route_download(args):
         provider_list,
         select_index=args.select,
         auto_select=args.auto_select,
+        interactive=not assume_yes(),
+        with_info=True,
     )
+    result = info.path if info else None
+    if result and not info.hash_match:
+        result = sync_subtitle(
+            args.video,
+            result,
+            lang,
+            verbose=bool(config["settings"].get("verbose")),
+        ).path
     print_step(1, 1, "Downloading subtitles", "done" if result else "error")
     if result:
         print_path(result, "Downloaded")
@@ -135,6 +147,7 @@ def route_stt(args):
     from core.speech_to_text import generate_srt_from_speech
     from core.translate import translate_srt
     from core.config import load_config
+    from core.prompts import confirm_stt
     args.video = resolve_input_path(args.video)
     config = load_config(args.config)
     lang = args.src or config["settings"].get("default_source_lang", "en")
@@ -151,6 +164,11 @@ def route_stt(args):
         print_keyval("Max duration", f"{args.max_duration}s")
     if args.max_chars:
         print_keyval("Max chars", str(args.max_chars))
+
+    run, _ = confirm_stt(args.video, policy="ask", tag="STT")
+    if not run:
+        print_step(1, 2, "Speech-to-Text", "skipped")
+        return
 
     success = generate_srt_from_speech(
         args.video, output_srt, lang=lang, model_name=args.model,
@@ -194,7 +212,7 @@ def route_auto(args):
         config_path=args.config,
         target_lang=args.tgt,
         source_lang=args.src,
-        verbose=True,
+        verbose=bool(config["settings"].get("verbose", False)),
         force=getattr(args, "force", False),
         stt=getattr(args, "stt", "ask"),
     )
@@ -232,6 +250,8 @@ def print_help_menu():
   {TermColors.GRAY}auto movie.mp4 -t ar{TermColors.RESET}
 
 {TermColors.BOLD}OPTIONS:{TermColors.RESET}
+  {TermColors.CYAN}-y, --yes{TermColors.RESET}   Answer yes to every question (STT and provider prompts)
+  {TermColors.CYAN}--info{TermColors.RESET}      Show the current installation summary and exit
   {TermColors.CYAN}?{TermColors.RESET}           Show this help menu
   {TermColors.CYAN}q, quit{TermColors.RESET}      Exit the application
 
@@ -273,6 +293,13 @@ def get_input_loop(parser):
         except SystemExit:
             continue
 
+        _apply_yes(args)
+
+        if getattr(args, "info", False):
+            from core.info import print_info
+            print_info()
+            continue
+
         if args.mode == "translate":
             route_translate(args)
         elif args.mode == "extract":
@@ -285,21 +312,53 @@ def get_input_loop(parser):
             route_auto(args)
 
 
+def _add_yes_flag(parser):
+    """Add -y/--yes to a parser or subparser with a non-conflicting dest."""
+    parser.add_argument(
+        "-y", "--yes",
+        dest="assume_yes_sub",
+        action="store_true",
+        help="Answer yes to every question (STT and provider prompts)",
+    )
+
+
+def _apply_yes(args):
+    """Propagate -y/--yes, whether it appeared before or after the command."""
+    from core.prompts import set_assume_yes
+    set_assume_yes(
+        bool(getattr(args, "assume_yes", False))
+        or bool(getattr(args, "assume_yes_sub", False))
+    )
+
+
 def build_parser():
     parser = argparse.ArgumentParser(
         description="Thabit Translator & Extractor (CPU-Only)",
         add_help=True,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    subparsers = parser.add_subparsers(dest="mode", required=True)
+    parser.add_argument(
+        "-y", "--yes",
+        dest="assume_yes",
+        action="store_true",
+        help="Answer yes to every question (STT and provider prompts)",
+    )
+    parser.add_argument(
+        "--info",
+        action="store_true",
+        help="Show the current installation summary (version, languages, config, caches) and exit",
+    )
+    subparsers = parser.add_subparsers(dest="mode", required=False)
 
     p_translate = subparsers.add_parser("translate", help="Translate an existing SRT file")
+    _add_yes_flag(p_translate)
     p_translate.add_argument("input", help="Input SRT file path")
     p_translate.add_argument("output", help="Output SRT file path")
     p_translate.add_argument("-s", "--src", default="en", help="Source language code (default: en)")
     p_translate.add_argument("-t", "--tgt", default="ar", help="Target language code (default: ar)")
 
     p_extract = subparsers.add_parser("extract", help="List or extract embedded subtitles from video")
+    _add_yes_flag(p_extract)
     p_extract.add_argument("video", help="Video file path")
     p_extract.add_argument("-l", "--list", action="store_true", help="List embedded subtitle streams")
     p_extract.add_argument("-s", "--stream", type=int, default=None, help="Stream index to extract (0-based)")
@@ -307,6 +366,7 @@ def build_parser():
     p_extract.add_argument("-c", "--config", default=None, help="Config file path")
 
     p_download = subparsers.add_parser("download", help="Download subtitles from online providers")
+    _add_yes_flag(p_download)
     p_download.add_argument("video", help="Video file path")
     p_download.add_argument("-t", "--tgt", default=None, help="Target language for download (falls back to config)")
     p_download.add_argument("-q", "--query", default=None, help="Search query for providers")
@@ -318,6 +378,7 @@ def build_parser():
     p_download.add_argument("-c", "--config", default=None, help="Config file path")
 
     p_stt = subparsers.add_parser("stt", help="Generate subtitles from video speech (AI STT)")
+    _add_yes_flag(p_stt)
     p_stt.add_argument("video", help="Video file path")
     p_stt.add_argument("-s", "--src", default=None, help="Source language for STT (default: en)")
     p_stt.add_argument("-m", "--model", default=None, help="Specific Vosk model name")
@@ -328,6 +389,7 @@ def build_parser():
     p_stt.add_argument("-c", "--config", default=None, help="Config file path")
 
     p_auto = subparsers.add_parser("auto", help="Auto mode: full workflow (video/subtitle/folder -> download/extract/translate/STT)")
+    _add_yes_flag(p_auto)
     p_auto.add_argument("input", help="Input video file, subtitle file, or folder (folders are processed recursively)")
     p_auto.add_argument("-t", "--tgt", default=None, help="Target language (default: from config)")
     p_auto.add_argument("-s", "--src", default=None, help="Source language hint (default: from config)")
@@ -340,17 +402,22 @@ def build_parser():
     return parser
 
 
-def main():
+def main(show_header=True):
     # First run: materialise ~/.config/thabit/thabit_translator.conf from the
     # shipped template so there is always a file to put settings into, even when
     # the first command is --help or the no-argument menu. Skipped when the
     # caller passes -c/--config or sets THABIT_CONFIG (the Jellyfin plugin).
     from core.config import ensure_user_config
+
+    # app.main() already printed the banner before it bootstrapped the venv,
+    # so its normal path passes show_header=False to avoid a duplicate.
+    if show_header:
+        print_header()
+        print_sep()
+
     ensure_user_config()
 
     if len(sys.argv) == 1:
-        print_header()
-        print_sep()
         print_help_menu()
         print_sep()
         parser = build_parser()
@@ -358,10 +425,13 @@ def main():
         return
 
     parser = build_parser()
-    print_header()
-    print_sep()
-
     args = parser.parse_args()
+    _apply_yes(args)
+
+    if getattr(args, "info", False):
+        from core.info import print_info
+        print_info()
+        return
 
     if args.mode == "translate":
         route_translate(args)

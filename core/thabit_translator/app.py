@@ -59,6 +59,8 @@ def bootstrap_environment(verbose=False):
         "chardet": "chardet",
         "vosk": "vosk",
         "guessit": "guessit",
+        # Aligns release-approximate downloaded subtitles to the video.
+        "ffsubsync": "ffsubsync",
     }
     IMPORT_NAMES = list(REQUIRED_PACKAGES.values()) + ["torch"]
     CHECK_CODE = (
@@ -102,14 +104,26 @@ def bootstrap_environment(verbose=False):
         except (ValueError, IndexError):
             return None
 
-    def install(missing, python, dest):
+    def install(missing, python, dest, verbose=False):
         torch_failed = False
+        pip_output = ""
+
+        def run_pip(command):
+            """Run pip quietly unless verbose, keeping its output for failures."""
+            nonlocal pip_output
+            if verbose:
+                return subprocess.run(command)
+            result = subprocess.run(command, capture_output=True, text=True)
+            pip_output = (result.stdout or "") + (result.stderr or "")
+            return result
+
         if "torch" in missing:
             # argostranslate -> stanza -> torch, and the default PyPI torch wheel
             # drags in several GB of CUDA libraries. This tool is CPU-only.
-            print("[INFO] Installing CPU-only torch", flush=True)
+            if verbose:
+                print("[INFO] Installing CPU-only torch", flush=True)
             try:
-                res = subprocess.run(
+                res = run_pip(
                     [
                         python,
                         "-m",
@@ -135,18 +149,20 @@ def bootstrap_environment(verbose=False):
             pip_names.append("torch")
         if not pip_names:
             return
-        print(
-            f"[INFO] Installing into {dest}: " + ", ".join(pip_names),
-            flush=True,
-        )
-        try:
-            res = subprocess.run(
-                [python, "-m", "pip", "install", "--upgrade"] + pip_names
+        if verbose:
+            print(
+                f"[INFO] Installing into {dest}: " + ", ".join(pip_names),
+                flush=True,
             )
+        try:
+            res = run_pip([python, "-m", "pip", "install", "--upgrade"] + pip_names)
         except OSError as exc:
             print(f"[ERROR] pip could not run: {exc}")
             sys.exit(1)
         if res.returncode != 0:
+            if not verbose and pip_output.strip():
+                # Keep the diagnostics, not the progress bars, when quiet.
+                print(pip_output[-4000:].rstrip(), file=sys.stderr)
             print("[ERROR] pip install failed (see output above).")
             sys.exit(1)
 
@@ -166,7 +182,7 @@ def bootstrap_environment(verbose=False):
             REQUIRED_PACKAGES.values()
         ) + ["torch"]
         if missing:
-            install(missing, sys.executable, sys.prefix)
+            install(missing, sys.executable, sys.prefix, verbose)
             verify(sys.executable, sys.prefix)
         return
 
@@ -179,9 +195,11 @@ def bootstrap_environment(verbose=False):
             print("Please delete that folder and restart the script.")
             sys.exit(1)
         if os.path.isdir(venv_dir):
-            print(f"[INFO] Rebuilding broken virtual environment: {venv_dir}")
+            if verbose:
+                print(f"[INFO] Rebuilding broken virtual environment: {venv_dir}")
             shutil.rmtree(venv_dir)
-        print(f"[INFO] Creating virtual environment: {venv_dir}", flush=True)
+        if verbose:
+            print(f"[INFO] Creating virtual environment: {venv_dir}", flush=True)
         try:
             subprocess.run([sys.executable, "-m", "venv", venv_dir], check=True)
         except (subprocess.CalledProcessError, OSError) as exc:
@@ -193,7 +211,7 @@ def bootstrap_environment(verbose=False):
         missing = list(REQUIRED_PACKAGES.values()) + ["torch"]
 
     if missing:
-        install(missing, venv_python, venv_dir)
+        install(missing, venv_python, venv_dir, verbose)
         verify(venv_python, venv_dir)
 
     if running_in_venv():
@@ -222,8 +240,7 @@ def check_system_requirements(verbose=True):
                     key, value = line.strip().split("=", 1)
                     os_release[key] = value.strip('"')
     except FileNotFoundError:
-        if verbose:
-            print("[ERROR] Cannot determine Linux distribution.")
+        print("[ERROR] Cannot determine Linux distribution.")
         return False
 
     dist_id = os_release.get("ID", "")
@@ -234,8 +251,7 @@ def check_system_requirements(verbose=True):
         or "debian" in dist_like
     )
     if not is_ubuntu_based:
-        if verbose:
-            print(f"[ERROR] Ubuntu/Debian required. Found: {dist_id}")
+        print(f"[ERROR] Ubuntu/Debian required. Found: {dist_id}")
         return False
 
     missing_critical = []
@@ -243,8 +259,7 @@ def check_system_requirements(verbose=True):
         missing_critical.append("ffmpeg")
 
     if missing_critical:
-        if verbose:
-            print("[ERROR] Missing: " + ", ".join(missing_critical))
+        print("[ERROR] Missing: " + ", ".join(missing_critical))
         return False
 
     if verbose:
@@ -263,12 +278,32 @@ def check_system_requirements(verbose=True):
 
 def main():
     ensure_ffmpeg_on_path()
-    bootstrap_environment()
-    if not check_system_requirements(verbose=True):
-        sys.exit(1)
-    from cli import main as cli_main
 
-    cli_main()
+    # Show the banner before the venv bootstrap and system checks can print
+    # anything. A re-exec into the managed venv (bootstrap_environment) runs
+    # this function again, so the marker keeps the banner to one copy.
+    from cli import main as cli_main, print_header, print_sep
+
+    if os.environ.get("THABIT_BANNER_PRINTED") != "1":
+        print_header()
+        print_sep()
+        os.environ["THABIT_BANNER_PRINTED"] = "1"
+
+    # Read-only summary: never bootstrap the ML venv or create a config file.
+    if "--info" in sys.argv[1:]:
+        from core.info import print_info
+
+        print_info()
+        return
+
+    from core.config import config_verbose
+
+    verbose = config_verbose()
+    bootstrap_environment(verbose=verbose)
+    if not check_system_requirements(verbose=verbose):
+        sys.exit(1)
+
+    cli_main(show_header=False)
 
 
 if __name__ == "__main__":

@@ -27,6 +27,57 @@ def _possible_config_paths():
     return paths
 
 
+def _argv_config_path():
+    """The -c/--config value on the command line, if any.
+
+    app.py needs the config's verbosity before the CLI parses its arguments, so
+    this mirrors what argparse will resolve later without importing the CLI.
+    """
+    args = sys.argv[1:]
+    for index, arg in enumerate(args):
+        if arg in ('-c', '--config') and index + 1 < len(args):
+            return args[index + 1]
+        if arg.startswith('--config='):
+            return arg.split('=', 1)[1]
+    return None
+
+
+def resolve_config_path(config_path=None):
+    """Return the config file that would be used, without creating one.
+
+    An explicit path is returned even when it does not exist yet (the caller may
+    be about to create it). Otherwise the first existing file in the normal
+    lookup order wins, or None when the built-in defaults apply.
+    """
+    explicit = config_path or _argv_config_path()
+    if explicit:
+        return explicit
+    for path in _possible_config_paths():
+        if os.path.exists(path):
+            return path
+    return None
+
+
+def config_verbose(config_path=None):
+    """Read [settings] verbose without creating a file or printing anything.
+
+    Used by the entry point to decide whether bootstrap/system-check messages
+    are allowed before the banner is shown. Missing or malformed configs mean
+    quiet (False), matching load_config()'s built-in default.
+    """
+    path = resolve_config_path(config_path)
+    if not path or not os.path.exists(path):
+        return False
+    try:
+        parser = configparser.ConfigParser()
+        parser.read(path, encoding='utf-8')
+        if parser.has_option('settings', 'verbose'):
+            return parser.getboolean('settings', 'verbose')
+    except (configparser.Error, ValueError, OSError):
+        pass
+    return False
+
+
 def _create_default_config():
     """Copy the shipped template to ~/.config/thabit/ on first run.
 
@@ -74,8 +125,13 @@ def ensure_user_config():
     return _create_default_config()
 
 
-def load_config(config_path=None):
-    """Load configuration from .conf file with defaults."""
+def load_config(config_path=None, create=True, announce=True):
+    """Load configuration from .conf file with defaults.
+
+    ``create=False`` is for read-only callers (``--info``): when no config
+    exists it returns the built-in defaults instead of creating the user file.
+    ``announce=False`` suppresses the "Loaded config from" line.
+    """
     default_config = {
         'opensubtitles': {
             'api_key': '',
@@ -103,7 +159,7 @@ def load_config(config_path=None):
             if os.path.exists(path):
                 config_path = path
                 break
-        if config_path is None:
+        if config_path is None and create:
             # First run on a machine without any config (typical pipx install):
             # materialise the shipped template so there is a documented file to
             # put provider API keys into. Skipped whenever a path was given
@@ -125,7 +181,7 @@ def load_config(config_path=None):
                                 if val.startswith('~'):
                                     val = os.path.expanduser(val)
                                 default_config[section][key] = val
-            if default_config['settings'].get('verbose'):
+            if announce and default_config['settings'].get('verbose'):
                 print(f"[INFO] Loaded config from: {config_path}")
         except Exception as e:
             print(f"[WARN] Failed to parse config: {e}. Using defaults.")

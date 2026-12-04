@@ -285,13 +285,16 @@ def _resolve_series_id(show, url, headers, config, verbose):
 
 
 def download_opensubtitles(video_path, config, language, query=None, use_hash=True,
-                          select_index=None, auto_select=True, interactive=True):
+                          select_index=None, auto_select=True, interactive=True,
+                          with_info=False):
     """Download subtitle from OpenSubtitles.com with proper authentication.
     
     Args:
         select_index: int or None - 0-based index to auto-select, or None for interactive
         auto_select: bool - if True and multiple results, auto-pick best match by rating
         interactive: bool - if False, never ask on stdin (pick option 1 / give up)
+        with_info: bool - return (path, by_hash) so the caller knows whether the
+            timing is exact or needs ffsubsync
     """
     verbose = config['settings'].get('verbose', False)
     api_key = config['opensubtitles'].get('api_key', '').strip().strip('"\'')
@@ -589,6 +592,8 @@ def download_opensubtitles(video_path, config, language, query=None, use_hash=Tr
             with open(output_path, 'w', encoding='utf-8') as f:
                 f.write(srt_resp.text)
             print(f"[SUCCESS] OpenSubtitles: downloaded to {output_path}")
+            if with_info:
+                return output_path, bool(by_hash)
             return output_path
 
         except requests.RequestException as e:

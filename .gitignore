@@ -363,8 +363,10 @@ __marimo__/
 thabit_translator.conf
 logs/
 
-# Private release runbook - never published
+# Private release runbook and working notes - never published
 DEPLOY.md
+TODO.md
+BUGS.md
 
 # Staged next to core/pyproject.toml only by the container builds (setuptools
 # refuses ../ paths); never commit a hand-staged copy

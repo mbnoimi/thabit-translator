@@ -14,6 +14,12 @@ MEDIA_EXTENSIONS = VIDEO_EXTENSIONS | SUBTITLE_EXTENSIONS
 # It sits before the language code: "Episode.AI.ar.srt".
 AI_TAG = "AI"
 
+# Sync markers for downloaded subtitles that were not an exact file-hash match.
+# They sit before the language code: "Episode.synced.ar.srt".
+SYNCED_TAG = "synced"
+NOSYNC_TAG = "nosync"
+SYNC_TAGS = frozenset({SYNCED_TAG, NOSYNC_TAG})
+
 _ISO3_TO_ISO2 = {
     "ara": "ar", "deu": "de", "eng": "en", "spa": "es", "fra": "fr",
     "ita": "it", "jpn": "ja", "kor": "ko", "nld": "nl", "pol": "pl",
@@ -71,7 +77,11 @@ def subtitle_language(path: str) -> str:
     """Language encoded in a subtitle filename ("Show.S01E01.en.srt" -> "en")."""
     stem = os.path.splitext(os.path.basename(str(path)))[0]
     tokens = [token for token in re.split(r"[._\-\s]+", stem) if token]
-    tokens = [token for token in tokens if token.upper() != AI_TAG]
+    tokens = [
+        token
+        for token in tokens
+        if token.upper() != AI_TAG and token.lower() not in SYNC_TAGS
+    ]
     for token in reversed(tokens[-2:]):
         code = normalize_language_code(token)
         if code:
@@ -80,7 +90,7 @@ def subtitle_language(path: str) -> str:
 
 
 def _subtitle_base(path: str) -> Tuple[str, str]:
-    """Split a subtitle path into (folder, base) with language/AI suffixes removed."""
+    """Split a subtitle path into (folder, base) with metadata/language suffixes removed."""
     folder, name = os.path.split(str(path))
     stem = os.path.splitext(name)[0]
     parts = stem.split(".")
@@ -93,6 +103,9 @@ def _subtitle_base(path: str) -> Tuple[str, str]:
         elif parts[-1].upper() == AI_TAG:
             parts.pop()
             changed = True
+        elif parts[-1].lower() in SYNC_TAGS:
+            parts.pop()
+            changed = True
         else:
             break
 
@@ -100,14 +113,23 @@ def _subtitle_base(path: str) -> Tuple[str, str]:
 
 
 def format_output_path(
-    input_path: str, lang: str, suffix: str = "srt", ai: bool = False
+    input_path: str,
+    lang: str,
+    suffix: str = "srt",
+    ai: bool = False,
+    sync_tag: Optional[str] = None,
 ) -> str:
     """Build the output name beside the input.
 
-    Subtitle inputs lose their existing language/AI suffix, so translating
-    "Episode.en.srt" produces "Episode.AI.ar.srt" rather than
-    "Episode.en.AI.ar.srt". `ai=True` adds the marker for Argos/Vosk output.
+    Subtitle inputs lose their existing language/metadata suffixes, so
+    translating "Episode.en.srt" produces "Episode.AI.ar.srt" rather than
+    "Episode.en.AI.ar.srt". `ai=True` adds the Argos/Vosk marker; `sync_tag`
+    adds "synced"/"nosync" for a downloaded subtitle that was checked by
+    ffsubsync ("Episode.synced.ar.srt"). If both are set the AI tag comes first.
     """
+    if sync_tag is not None and sync_tag not in SYNC_TAGS:
+        raise ValueError(f"unknown sync tag: {sync_tag!r}")
+
     extension = Path(str(input_path)).suffix.lower()
     if extension in SUBTITLE_EXTENSIONS:
         folder, base = _subtitle_base(input_path)
@@ -115,7 +137,12 @@ def format_output_path(
     else:
         base_path = os.path.splitext(str(input_path))[0]
 
-    tag = f".{AI_TAG}" if ai else ""
+    tags = []
+    if ai:
+        tags.append(AI_TAG)
+    if sync_tag:
+        tags.append(sync_tag)
+    tag = "".join(f".{part}" for part in tags)
     return f"{base_path}{tag}.{lang}.{suffix}"
 
 
@@ -156,7 +183,11 @@ def find_existing_subtitle(
         # for the movie "It", not an Italian track.
         suffix = os.path.splitext(remainder)[0]
         tokens = [token for token in re.split(r"[._\-\s]+", suffix) if token]
-        tokens = [token for token in tokens if token.upper() != AI_TAG]
+        tokens = [
+            token
+            for token in tokens
+            if token.upper() != AI_TAG and token.lower() not in SYNC_TAGS
+        ]
         language = ""
         for token in reversed(tokens[-2:]):
             language = normalize_language_code(token)

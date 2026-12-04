@@ -23,13 +23,15 @@ def _format_subtitle_info(sub, index):
 
 
 def download_subsource(video_path, config, language, query=None, use_hash=True,
-                       select_index=None, auto_select=True, interactive=True):
+                       select_index=None, auto_select=True, interactive=True,
+                       with_info=False):
     """Download subtitle from SubSource with multi-selection support.
     
     Args:
         select_index: int or None - 0-based index to auto-select, or None for interactive
         auto_select: bool - if True and multiple results, auto-pick best match by rating
         interactive: bool - if False, never ask on stdin (pick option 1 / give up)
+        with_info: bool - return (path, False): SubSource has no hash lookup
     """
     api_key = config['subsource'].get('api_key', '').strip()
     if not api_key:
@@ -303,6 +305,8 @@ def download_subsource(video_path, config, language, query=None, use_hash=True,
             f.write(text)
 
         print(f"[SUCCESS] SubSource: downloaded and extracted '{selected}' to {output_path} (converted from {encoding})")
+        if with_info:
+            return output_path, False
         return output_path
 
     except Exception as e:

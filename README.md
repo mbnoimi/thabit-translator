@@ -3,10 +3,16 @@
 A CPU-only subtitle automation tool: download, extract, translate and transcribe
 subtitles from any video file.
 
+The name honours [Thābit ibn Qurra](https://en.wikipedia.org/wiki/Th%C4%81bit_ibn_Qurra)
+(826–901), the Harranian polymath who translated and corrected Greek mathematical
+and astronomical works into Arabic — a fitting namesake for a tool that carries
+subtitles across languages.
+
 It ships in **two** forms:
 
 1. **CLI** — `core/`, the pipeline itself. Install it with
-   [pipx](https://pipx.pypa.io/) from PyPI, or run it straight from a checkout.
+   [pipx](https://pipx.pypa.io/) from [PyPI](https://pypi.org/project/thabit-translator/),
+   or run it straight from a checkout.
 2. **Jellyfin 10.11+ plugin** — `jellyfin-plugin/`, a .NET assembly that runs that same
    pipeline as a subprocess. It works on the stock `jellyfin/jellyfin:latest` image (Docker or Podman): when
    the server has no system Python, the plugin downloads a pinned portable one itself.
@@ -32,6 +38,8 @@ All commands below run from the repository root (`git clone … && cd thabit-tra
 
 - **Download** subtitles (OpenSubtitles, SubDL, SubSource) with file-hash / structured
   episode search and a relevance guard
+- **Sync** non-hash downloads to the video with ffsubsync, tagging the result
+  `.synced` or `.nosync` so its timing is obvious
 - **Translate** subtitles between 16+ languages using Argos Translate
 - **Extract** embedded subtitle tracks from video files (FFmpeg)
 - **Transcribe** speech to text using Vosk (opt-in — it is hours of CPU)
@@ -41,8 +49,8 @@ All commands below run from the repository root (`git clone … && cd thabit-tra
   scheduled task that fills in missing subtitles, a configuration page and
   `GET /ThabitTranslator/status`
 
-Everything is CPU-only: the first run installs a CPU-only PyTorch build
-(~1.6 GB total, once).
+Everything is CPU-only: the first run installs a CPU-only PyTorch build and the
+subtitle-sync tooling (~1.6 GB total, once).
 
 ## Installation
 
@@ -59,8 +67,9 @@ thabit-translator --help
 Notes:
 
 - The **first run** downloads the ML stack (Argos, Vosk, CPU-only torch,
-  ~1.6 GB) into a per-app virtual environment — this is the same bootstrap the
-  source checkout and the Jellyfin plugin use, and it repairs itself on later runs.
+  ffsubsync, ~1.6 GB) into a per-app virtual environment — this is the same
+  bootstrap the source checkout and the Jellyfin plugin use, and it repairs
+  itself on later runs.
 - On first run the config is created at
   `~/.config/thabit/thabit_translator.conf` — add your provider API keys there
   (see [Configuration](#configuration)).
@@ -154,6 +163,40 @@ checkout, replace `thabit-translator` with `python3 -m thabit_translator`
 | `download` | Fetch subtitles from providers | single video |
 | `stt` | Generate subtitles from speech | single video |
 
+Two flags work with every mode:
+
+- `-y, --yes` answers every interactive question with **yes** — the STT
+  confirmation and the provider candidate picker. An explicit `--stt no` is an
+  instruction, not a question, so it still wins; use `--stt yes` when you want
+  STT without the prompt in a script (this is what the Jellyfin plugin does).
+- `--info` prints a read-only setup summary (version, Python, config path,
+  languages, provider key presence, cached Vosk models, ffmpeg) and exits. It
+  never starts the ML bootstrap or creates a config file, so it also works on a
+  fresh machine. Example:
+
+  ```text
+  Thabit Translator - current setup
+  ============================================================
+
+  Runtime
+  ------------------------------------------------------------
+    Version               : 0.0.6.0
+    Python                : 3.12.3 (/usr/bin/python3)
+    Platform              : Ubuntu 24.04.1 LTS
+
+  Configuration
+  ------------------------------------------------------------
+    Config file           : /home/you/.config/thabit/thabit_translator.conf
+    Source language       : en
+    Target language       : ar
+    Verbose               : true
+
+  Providers
+  ------------------------------------------------------------
+    OpenSubtitles         : key configured
+    SubDL                 : key not configured
+  ```
+
 ### Auto mode (recommended)
 
 ```bash
@@ -173,8 +216,10 @@ thabit-translator auto "/path/to/Show" --force     # redo files that already hav
 **Auto mode flow:**
 
 1. Try downloading a subtitle in the target language (hash → query, all providers)
+   — a non-hash download is aligned with ffsubsync and tagged `.synced`/`.nosync`
 2. Try extracting embedded subtitles from the video
-3. Try downloading an English subtitle as fallback → translate
+3. Try downloading an English subtitle as fallback → sync it if it was not a
+   hash match → translate
 4. Reuse an existing SRT beside the video (detect its language from the name) → translate
 5. Use Vosk STT as last resort → translate
 
@@ -189,12 +234,25 @@ before the language code, so machine-made files are easy to spot and replace:
 `Monk - S01E03.AI.ar.srt` (translated) or `Monk - S01E03.AI.en.srt` (Vosk
 transcript). Downloaded and embedded subtitles keep the plain name.
 
+**Downloaded subtitles and sync tags:** only an exact OpenSubtitles file-hash
+match is guaranteed to share the video's timing; that one keeps the plain name
+(`movie.ar.srt`) and is not re-synced. A title/query, SubDL or SubSource result is
+release-approximate, so it is aligned with [ffsubsync](https://github.com/smacke/ffsubsync)
+against the video:
+
+- alignment verified → `movie.synced.ar.srt`
+- ffsubsync unavailable or unable to verify → the original timing is kept and the
+  file is named `movie.nosync.ar.srt`, with the reason in a warning
+
+Both names are treated as finished subtitles, so a folder re-run skips them.
+Translated output from a synced source is still `movie.AI.ar.srt`.
+
 **Folder mode (batch):** every video in the folder is processed in sorted order
 and each subtitle is written next to its video:
 
-- Videos that already have a valid `<name>.<lang>.srt` or
-  `<name>.AI.<lang>.srt` are **skipped**, so an interrupted run can simply be
-  re-run and continues where it stopped
+- Videos that already have a valid `<name>.<lang>.srt`, `<name>.AI.<lang>.srt`,
+  `<name>.synced.<lang>.srt` or `<name>.nosync.<lang>.srt` are **skipped**, so an
+  interrupted run can simply be re-run and continues where it stopped
 - `--force` re-processes files that already have a subtitle
 - Hidden files and files whose name contains `sample` are ignored
 - One failing video never aborts the batch — it is reported in the summary
@@ -203,7 +261,8 @@ and each subtitle is written next to its video:
 
 **Never blocks on input:** no provider call can stall a batch. When several
 candidates match, `auto` takes option 1 instead of prompting — only the
-`download` command asks you to pick, and only when stdin is a terminal.
+`download` command asks you to pick, and only when stdin is a terminal. Add
+`-y/--yes` to accept every question automatically.
 
 **STT asks first:** when the providers have nothing (or are blocked), the file
 has no embedded track, the English download failed and there is no reusable SRT
@@ -216,12 +275,16 @@ Start STT? [y]es  [n]o/skip  [a]lways for this run:
 
 `--stt ask` (default) prompts on a terminal, `--stt yes` never asks (the right
 choice for a subprocess caller such as the Jellyfin plugin), `--stt no` never
-runs STT. With no terminal to ask, the video is skipped with a message instead
-of hanging, and folder mode counts those as `STT-declined`:
+runs STT, and `-y/--yes` answers the prompt with yes. With no terminal to ask and
+no explicit `-y`/`--stt yes`, the video is skipped with a message instead of
+hanging, and folder mode counts those as `STT-declined`:
 
 ```
 [AUTO] Folder done: 12 ok, 3 skipped, 1 STT-declined, 0 failed
 ```
+
+The same prompt appears in `stt` mode (there it is the only question), so a
+scripted STT run should pass `-y` or run on a terminal.
 
 **Existing subtitles are reused first:** before asking about STT, auto mode looks
 for an SRT beside the video, reads its language from the filename
@@ -439,11 +502,13 @@ Subtitles are saved next to the input, with the base name matching the source
 exactly (including zero padding):
 
 ```
-movie.mp4    → movie.ar.srt        (downloaded Arabic subtitle)
-video.mkv    → video.en.srt        (extracted English subtitle)
-movie.mp4    → movie.AI.ar.srt     (Argos translation)
-video.mkv    → video.AI.en.srt     (Vosk transcript)
-subtitle.srt → subtitle.AI.fr.srt  (French translation)
+movie.mp4    → movie.ar.srt          (downloaded Arabic subtitle, exact hash match)
+movie.mp4    → movie.synced.ar.srt   (downloaded Arabic subtitle, ffsubsync-verified)
+movie.mp4    → movie.nosync.ar.srt   (downloaded Arabic subtitle, sync unavailable)
+video.mkv    → video.en.srt          (extracted English subtitle)
+movie.mp4    → movie.AI.ar.srt       (Argos translation)
+video.mkv    → video.AI.en.srt       (Vosk transcript)
+subtitle.srt → subtitle.AI.fr.srt    (French translation)
 ```
 
 ## Troubleshooting
@@ -455,7 +520,8 @@ subtitle.srt → subtitle.AI.fr.srt  (French translation)
 | `ModuleNotFoundError: No module named '...'` | the venv was skipped/incomplete — the bootstrap fixes it on the next run; if not, `rm -rf .venv_thabit` and rerun |
 | Missing essential system tools | `sudo apt install ffmpeg mkvtoolnix` (mkvtoolnix recommended for MKV) |
 | Download fails or returns empty file | the tool retries by query, walks several results, validates downloads, then falls back to embedded tracks or STT |
-| Folder run slows to a crawl after ~20 files | OpenSubtitles' ~20/day account quota ran out; every remaining video falls back to STT (minutes–hours each). Stop (Ctrl+C) and re-run later — videos with a valid `<name>.<lang>.srt` or `<name>.AI.<lang>.srt` are skipped, so the batch resumes |
+| Folder run slows to a crawl after ~20 files | OpenSubtitles' ~20/day account quota ran out; every remaining video falls back to STT (minutes–hours each). Stop (Ctrl+C) and re-run later — videos with a valid `<name>.<lang>.srt`, `<name>.AI.<lang>.srt`, `<name>.synced.<lang>.srt` or `<name>.nosync.<lang>.srt` are skipped, so the batch resumes |
+| Downloaded subtitle ends in `.nosync.<lang>.srt` | ffsubsync was unavailable or could not verify the alignment, so the original timing was kept. Install/repair the venv (`rm -rf .venv_thabit` then rerun) if you expected sync; the file is still usable |
 | STT is slow / first run slow | first run downloads the selected Vosk model (see the size table above, cached afterwards in `~/.cache/thabit_translator/vosk_models/`) or, on a fresh install, the ~1.6 GB ML stack |
 | Extraction fails | install mkvtoolnix for better MKV support |
 | PyPI install cannot reach the CPU torch index | the bootstrap falls back to PyPI automatically (larger download) |
@@ -481,4 +547,5 @@ Copyright (C) 2024-2026 mbnoimi.
 ## Support
 
 - GitHub: https://github.com/mbnoimi/thabit-translator
+- PyPI: https://pypi.org/project/thabit-translator/
 - Issues: https://github.com/mbnoimi/thabit-translator/issues

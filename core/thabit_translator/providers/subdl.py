@@ -118,6 +118,7 @@ def download_subdl(
     select_index=None,
     auto_select=True,
     interactive=True,
+    with_info=False,
 ):
     """
     Download subtitle from SubDL with encoding fix and multi-selection support.
@@ -126,6 +127,8 @@ def download_subdl(
         select_index: int or None - 0-based index to auto-select, or None for interactive
         auto_select: bool - if True and multiple results, auto-pick best match by rating
         interactive: bool - if False, never ask on stdin (pick option 1 / give up)
+        with_info: bool - return (path, False): SubDL has no hash lookup, so the
+            caller always treats the timing as approximate
     """
     api_key = config["subdl"].get("api_key", "").strip().strip('"')
     if not api_key:
@@ -396,6 +399,8 @@ def download_subdl(
             f.write(content_text)
 
         print(f"[SUCCESS] SubDL: downloaded to {output_path}")
+        if with_info:
+            return output_path, False
         return output_path
 
     except Exception as e:

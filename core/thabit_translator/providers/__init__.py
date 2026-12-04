@@ -1,4 +1,5 @@
 import os
+from dataclasses import dataclass
 
 from . import opensubtitles as _opensubtitles
 from . import subdl as _subdl
@@ -10,6 +11,32 @@ from .limits import announce, blocked_providers, blocked_reason, is_blocked
 from core.match import NO_MATCH
 
 _quota_notice_shown = False
+
+
+@dataclass(frozen=True)
+class DownloadInfo:
+    """Where a successful download came from and whether it was exact.
+
+    ``hash_match`` is True only when the provider found the subtitle with the
+    video's file hash. Everything else is release-approximate and is passed
+    through ffsubsync by the caller.
+    """
+
+    path: str
+    provider: str = ""
+    language: str = ""
+    hash_match: bool = False
+
+
+def _result_and_hash(result):
+    """Split a provider result into (path, hash_match).
+
+    Providers return ``(path, by_hash)`` when asked for provenance; older/plain
+    returns (a path, None or NO_MATCH) are accepted unchanged.
+    """
+    if isinstance(result, tuple) and len(result) == 2 and isinstance(result[1], bool):
+        return result
+    return result, False
 
 
 def _is_valid_srt(path):
@@ -30,7 +57,7 @@ def _is_valid_srt(path):
 
 def download_subtitle(video_path, config, language, query=None, use_hash=True, 
                       provider_list=None, select_index=None, auto_select=True,
-                      interactive=True):
+                      interactive=True, with_info=False):
     """
     Download subtitle from available providers with selection support.
     For each provider: first try hash, then retry with query if hash failed.
@@ -40,6 +67,8 @@ def download_subtitle(video_path, config, language, query=None, use_hash=True,
         select_index: int or None - 0-based index to auto-select subtitle
         auto_select: bool - if True, auto-pick best match when multiple results
         interactive: bool - if False, providers never prompt on stdin (auto/batch runs)
+        with_info: bool - return DownloadInfo (path + hash provenance) instead of
+            just the path. Default stays a plain path for compatibility.
     """
     if provider_list is None:
         enabled = config['providers'].get('enabled', 'opensubtitles,subdl,subsource')
@@ -108,14 +137,21 @@ def download_subtitle(video_path, config, language, query=None, use_hash=True,
             
             # First: by hash
             search_query = query if query else None
-            result = providers[prov](video_path, config, language, search_query, 
-                                    use_hash, select_index=idx, 
-                                    auto_select=False,
-                                    interactive=interactive)
+            result, by_hash = _result_and_hash(
+                providers[prov](
+                    video_path, config, language, search_query,
+                    use_hash, select_index=idx,
+                    auto_select=False,
+                    interactive=interactive,
+                    with_info=True,
+                )
+            )
             first_empty = result is NO_MATCH
 
             if not first_empty:
                 if result and _is_valid_srt(result):
+                    if with_info:
+                        return DownloadInfo(result, prov, language, by_hash)
                     return result
                 if result and os.path.exists(result):
                     os.remove(result)
@@ -129,13 +165,20 @@ def download_subtitle(video_path, config, language, query=None, use_hash=True,
                     break
                 if config['settings'].get('verbose'):
                     print(f"[INFO] {prov} trying query...")
-                result = providers[prov](video_path, config, language, video_name, 
-                                        False, select_index=idx, 
-                                        auto_select=False,
-                                        interactive=interactive)
+                result, by_hash = _result_and_hash(
+                    providers[prov](
+                        video_path, config, language, video_name,
+                        False, select_index=idx,
+                        auto_select=False,
+                        interactive=interactive,
+                        with_info=True,
+                    )
+                )
                 second_empty = result is NO_MATCH
                 if not second_empty:
                     if result and _is_valid_srt(result):
+                        if with_info:
+                            return DownloadInfo(result, prov, language, by_hash)
                         return result
                     if result and os.path.exists(result):
                         os.remove(result)
