@@ -471,17 +471,32 @@ def generate_srt_from_speech(
         results: List[dict] = []
 
         with wave.open(str(temp_wav), "rb") as wf:
+            total_frames = wf.getnframes()
+            processed_frames = 0
+            last_progress = -1
+
             while True:
                 data = wf.readframes(CHUNK_SIZE)
                 if len(data) == 0:
                     break
+                processed_frames += len(data) // 2  # 2 bytes per sample (16-bit)
                 if recognizer.AcceptWaveform(data):
                     result = json.loads(recognizer.Result())
                     if result.get("text"):
                         results.append(result)
+
+                # Progress reporting every ~5%
+                if total_frames > 0:
+                    progress = int(100 * processed_frames / total_frames)
+                    if progress >= last_progress + 5:
+                        print(f"[PROGRESS] Speech recognition: {progress}%", flush=True)
+                        last_progress = progress
+
             final = json.loads(recognizer.FinalResult())
             if final.get("text"):
                 results.append(final)
+
+        print("[PROGRESS] Speech recognition: 100%", flush=True)
 
         # Build a flat list of words with timestamps
         all_words = []
