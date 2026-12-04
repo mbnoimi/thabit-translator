@@ -8,12 +8,12 @@
     "description": "Adds a \"Thabit Translator\" subtitle provider to Jellyfin's per-item download menu plus a scheduled task that sweeps libraries and fills in missing subtitles. The heavy lifting (subtitle download providers, embedded-track extraction, Argos translation, Vosk speech-to-text) is done by the bundled ThabitTranslator Python library, which the plugin runs standalone: the library's sources are embedded in the plugin DLL, and it is executed with the server's python3 or, when none is installed (as in the official Jellyfin container image), a pinned portable CPython that the plugin downloads into its data folder when the plugin starts. No custom Jellyfin image is required.",
     "versions": [
       {
-        "version": "0.1.0.0",
+        "version": "0.1.1.0",
         "targetAbi": "10.11.0.0",
-        "changelog": "Stabilization release with bug fixes, improved reliability, and documentation updates from the 0.0.x series. 0.0.6.0: Quiet startup when verbose is off, -y/--yes for Auto and STT prompts, a read-only --info setup summary, config-backed default languages for translate/download/STT, and ffsubsync alignment of non-hash downloads tagged .synced/.nosync. 0.0.5.0: AI output tagging (<stem>.AI.<lang>.srt), reuse sibling SRTs before falling back to STT, preserve Vosk transcripts for re-translation, fix cached Vosk model reuse so bigger downloaded models win over small defaults, and exclude build artifacts from plugin embed. 0.0.4.2: Automatically prepare the Python runtime when the plugin starts, including portable Python download and virtual-environment creation; retain the configuration-page button for manual retries.",
-        "sourceUrl": "https://github.com/mbnoimi/thabit-translator/releases/download/v0.1.0.0/thabit-translator-plugin_0.1.0.0.zip",
-        "checksum": "c1cb6e8ee109e2ed8d6903770c0560f4",
-        "timestamp": "2026-12-04T07:17:18"
+        "changelog": "Fix translate mode output filename (strips existing language suffix before adding .AI.<lang>); add progress reporting during STT audio processing (shows % every ~5%). 0.1.0.0: Stabilization release with bug fixes, improved reliability, and documentation updates from the 0.0.x series. 0.0.6.0: Quiet startup when verbose is off, -y/--yes for Auto and STT prompts, a read-only --info setup summary, config-backed default languages for translate/download/STT, and ffsubsync alignment of non-hash downloads tagged .synced/.nosync. 0.0.5.0: AI output tagging (<stem>.AI.<lang>.srt), reuse sibling SRTs before falling back to STT, preserve Vosk transcripts for re-translation, fix cached Vosk model reuse so bigger downloaded models win over small defaults, and exclude build artifacts from plugin embed. 0.0.4.2: Automatically prepare the Python runtime when the plugin starts, including portable Python download and virtual-environment creation; retain the configuration-page button for manual retries.",
+        "sourceUrl": "https://github.com/mbnoimi/thabit-translator/releases/download/v0.1.1.0/thabit-translator-plugin_0.1.1.0.zip",
+        "checksum": "66c3c15054a382271170298f58ebf662",
+        "timestamp": "2026-12-04T08:25:14"
       }
     ]
   }
