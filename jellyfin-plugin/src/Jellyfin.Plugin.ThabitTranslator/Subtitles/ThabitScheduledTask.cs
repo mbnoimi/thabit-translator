@@ -183,12 +183,11 @@ public sealed class ThabitScheduledTask : IScheduledTask, IConfigurableScheduled
 
             if (result.Ok)
             {
-                // Promote the single produced subtitle from staging to
-                // <media folder>/<stem>.<iso2>.srt - the plain name Jellyfin
-                // itself saves and indexes. See: AGENTS.md "Jellyfin manual and
-                // scheduled work" for the design invariant.
-                // The library writes markers inside staging; the plugin owns the
-                // media folder and always places a name Jellyfin indexes.
+                // Promote the produced subtitle from staging to the media folder
+                // using its original filename (preserving AI/synced/nosync markers).
+                // The library writes markers inside staging; the plugin preserves them
+                // so the media folder reflects the true provenance. Jellyfin indexes
+                // all variants via SubtitleNaming.OccupiesLanguage.
                 if (job.Staging && result.Path is not null)
                 {
                     var stagedRoot = Path.GetFullPath(Path.Combine(plugin.DataFolder, "staging"));
@@ -204,10 +203,9 @@ public sealed class ThabitScheduledTask : IScheduledTask, IConfigurableScheduled
                         result = ThabitJobResult.Failure($"the library wrote outside staging: {outputPath}");
                     }
 
-                    var stem = Path.GetFileNameWithoutExtension(video.Path);
-                    var plainName = $"{stem}.{language}.srt";
+                    var originalName = Path.GetFileName(outputPath);
                     var mediaFolder = Path.GetDirectoryName(video.Path);
-                    var dest = Path.Combine(mediaFolder ?? string.Empty, plainName);
+                    var dest = Path.Combine(mediaFolder ?? string.Empty, originalName);
 
                     if (!string.IsNullOrEmpty(mediaFolder) && File.Exists(dest))
                     {

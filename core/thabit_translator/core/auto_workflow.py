@@ -24,6 +24,7 @@ from core.paths import (
     subtitle_language,
     NOSYNC_TAG,
     SYNCED_TAG,
+    normalize_language_code,
 )
 from core.translate import translate_srt
 from providers import download_subtitle
@@ -39,11 +40,6 @@ from core.prompts import confirm_stt
 from core.sync import sync_subtitle
 
 _SAMPLE_RE = re.compile(r"(^|[^a-z0-9])sample([^a-z0-9]|$)", re.IGNORECASE)
-_ISO3_TO_ISO2 = {
-    "ara": "ar", "deu": "de", "eng": "en", "spa": "es", "fra": "fr",
-    "ita": "it", "jpn": "ja", "kor": "ko", "nld": "nl", "pol": "pl",
-    "por": "pt", "rus": "ru", "tur": "tr", "ukr": "uk", "zho": "zh",
-}
 
 
 def _is_video_file(path: str) -> bool:
@@ -167,12 +163,6 @@ def _guess_source_language(video_path: str) -> str:
     return "en"
 
 
-def _language_code(value: Optional[str]) -> str:
-    """Normalize an ISO code or locale to the two-letter workflow form."""
-    normalized = str(value or "").strip().replace("-", "_").split("_")[0].lower()
-    return _ISO3_TO_ISO2.get(normalized, normalized)
-
-
 def _select_embedded_stream(video_path: str, source_lang: str, target_lang: str):
     """Choose a text track, preferring the target, configured source, then English."""
     streams = get_sub_streams(video_path)
@@ -180,19 +170,19 @@ def _select_embedded_stream(video_path: str, source_lang: str, target_lang: str)
         return None, None
 
     preferred = []
-    for code in (_language_code(target_lang), _language_code(source_lang), "en"):
+    for code in (normalize_language_code(target_lang), normalize_language_code(source_lang), "en"):
         if code and code not in preferred:
             preferred.append(code)
 
     for wanted in preferred:
         for stream in streams:
-            language = _language_code((stream.get("tags") or {}).get("language"))
+            language = normalize_language_code((stream.get("tags") or {}).get("language"))
             if language == wanted:
                 return stream, language
 
     stream = streams[0]
-    language = _language_code((stream.get("tags") or {}).get("language"))
-    return stream, language or _language_code(source_lang) or "en"
+    language = normalize_language_code((stream.get("tags") or {}).get("language"))
+    return stream, language or normalize_language_code(source_lang) or "en"
 
 
 def _format_output_path(
@@ -398,14 +388,14 @@ def _run_single(
     # Case 1: Input is already a subtitle file - just translate it
     if is_subtitle:
         detected_lang = subtitle_language(input_path)
-        if detected_lang and detected_lang == _language_code(tgt_lang):
+        if detected_lang and detected_lang == normalize_language_code(tgt_lang):
             if verbose:
                 print(f"[AUTO] Subtitle already in {tgt_lang}: {input_path}")
             return input_path
         if verbose:
             print("[AUTO] Input is a subtitle file, translating...")
         output_path = _format_output_path(input_path, tgt_lang, ai=True)
-        src_lang_clean = detected_lang or _language_code(src_lang)
+        src_lang_clean = detected_lang or normalize_language_code(src_lang)
         success = translate_srt(input_path, output_path, src_lang_clean, tgt_lang)
         if success and os.path.exists(output_path):
             if verbose:
@@ -498,7 +488,7 @@ def _run_single(
                 if verbose:
                     print(f"[AUTO] Extracted subtitle is valid")
                 
-                if _language_code(tgt_lang) != extracted_lang:
+                if normalize_language_code(tgt_lang) != extracted_lang:
                     output_path = _format_output_path(video_path, tgt_lang, ai=True)
                     success = translate_srt(embedded_srt, output_path, extracted_lang, tgt_lang)
                     if success and os.path.exists(output_path):
@@ -572,7 +562,7 @@ def _run_single(
     if existing_path and not already_tried:
         is_valid, error = _is_valid_srt(existing_path)
         if is_valid:
-            if _language_code(existing_lang) == _language_code(tgt_lang):
+            if normalize_language_code(existing_lang) == normalize_language_code(tgt_lang):
                 if verbose:
                     print(f"[AUTO] Using existing subtitle: {existing_path}")
                 return existing_path
@@ -598,7 +588,7 @@ def _run_single(
     if not _confirm_stt(video_path, stt_state):
         return None
 
-    guessed_lang = _language_code(src_lang) or _guess_source_language(video_path)
+    guessed_lang = normalize_language_code(src_lang) or _guess_source_language(video_path)
     if guessed_lang == "en":
         guessed_lang = _guess_source_language(video_path)
     if verbose:
@@ -616,7 +606,7 @@ def _run_single(
     if verbose:
         print(f"[AUTO] STT completed (kept): {stt_output}")
 
-    if _language_code(guessed_lang) == _language_code(tgt_lang):
+    if normalize_language_code(guessed_lang) == normalize_language_code(tgt_lang):
         # The transcript already is the requested language. Translating it onto
         # itself would leave only one file, so keep the Vosk output as the result.
         return stt_output

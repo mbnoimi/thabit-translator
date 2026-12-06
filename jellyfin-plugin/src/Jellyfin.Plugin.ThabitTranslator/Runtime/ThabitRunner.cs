@@ -8,7 +8,8 @@ using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.ThabitTranslator.Runtime;
 
-/// <summary>One unit of work: produce <c>&lt;stem&gt;.&lt;iso2&gt;.srt</c> for one video.</summary>
+/// <summary>One unit of work: produce a subtitle for one video.
+/// The filename preserves the CLI's provenance marker (plain, AI, synced, nosync).</summary>
 public sealed record ThabitJob
 {
     public required Guid ItemId { get; init; }
@@ -203,6 +204,11 @@ public sealed class ThabitRunner
                     return ThabitJobResult.Failure($"could not read the produced subtitle {output}: {ex.Message}");
                 }
 
+                // Promote any additional subtitle files from staging to the media folder
+                // (e.g. the extracted source-language subtitle). The main output is
+                // returned as bytes for Jellyfin to save; side outputs are copied directly.
+                await PromoteStagingSubtitlesAsync(stagingDir, job.VideoPath, output, _logger, cancellationToken).ConfigureAwait(false);
+
                 progress?.Report(1d);
                 return new ThabitJobResult(true, output, null, bytes);
             }
@@ -216,6 +222,97 @@ public sealed class ThabitRunner
             ?? (run.ExitCode == 0
                 ? "no subtitle produced (the CLI finished without an output file)"
                 : $"the CLI exited with code {run.ExitCode}"));
+    }
+
+    /// <summary>
+    /// Scans the staging directory for subtitle files and promotes them to the
+    /// media folder (next to the real video) with their original names. This
+    /// preserves AI/synced/nosync markers that the CLI uses to distinguish
+    /// translation sources (exact-hash download, Argos translation, Vosk STT,
+    /// ffsubsync aligned/failed). Both the main output and side outputs are
+    /// promoted so the media folder always reflects the true provenance.
+    /// </summary>
+    private static async Task PromoteStagingSubtitlesAsync(
+        string stagingDir,
+        string videoPath,
+        string mainOutputPath,
+        ILogger logger,
+        CancellationToken cancellationToken)
+    {
+        var videoFolder = Path.GetDirectoryName(videoPath);
+        if (string.IsNullOrEmpty(videoFolder))
+        {
+            return;
+        }
+
+        var mainOutputName = Path.GetFileName(mainOutputPath);
+
+        try
+        {
+            var stagingFiles = Directory.GetFiles(stagingDir, "*.srt", SearchOption.TopDirectoryOnly);
+            foreach (var stagingFile in stagingFiles)
+            {
+                var fileName = Path.GetFileName(stagingFile);
+
+                // Determine the language from the staging file name for logging
+                var language = SubtitleNaming.LanguageOf(fileName);
+                if (string.IsNullOrEmpty(language))
+                {
+                    logger.LogDebug("Could not determine language for staging subtitle {File}, skipping promotion", fileName);
+                    continue;
+                }
+
+                // Check if a file with this exact name already exists in the media folder
+                var targetPath = Path.Combine(videoFolder, fileName);
+                if (File.Exists(targetPath))
+                {
+                    logger.LogDebug("Subtitle {File} already exists in media folder, skipping promotion", fileName);
+                    continue;
+                }
+
+                // Also check if the language is already satisfied by any existing subtitle
+                // (plain, AI, synced, nosync, or Jellyfin's flag/index variants)
+                // to avoid creating duplicates for the same language.
+                var mediaFiles = Directory.GetFiles(videoFolder, "*.srt", SearchOption.TopDirectoryOnly);
+                bool languageSatisfied = false;
+                foreach (var mediaFile in mediaFiles)
+                {
+                    var mediaName = Path.GetFileName(mediaFile);
+                    if (SubtitleNaming.OccupiesLanguage(mediaName, Path.GetFileNameWithoutExtension(videoPath), language))
+                    {
+                        languageSatisfied = true;
+                        break;
+                    }
+                }
+
+                if (languageSatisfied)
+                {
+                    logger.LogInformation("Language {Language} already satisfied in media folder, skipping promotion of {File}", language, fileName);
+                    continue;
+                }
+
+                try
+                {
+                    await CopyFileAsync(stagingFile, targetPath, cancellationToken).ConfigureAwait(false);
+                    logger.LogInformation("Promoted subtitle to {Path}", targetPath);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    logger.LogWarning(ex, "Could not promote staging subtitle {File} to {Target}", fileName, targetPath);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(ex, "Could not scan staging directory {Dir} for additional subtitles", stagingDir);
+        }
+    }
+
+    private static async Task CopyFileAsync(string source, string destination, CancellationToken cancellationToken)
+    {
+        using var sourceStream = File.OpenRead(source);
+        using var destStream = File.Create(destination);
+        await sourceStream.CopyToAsync(destStream, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>

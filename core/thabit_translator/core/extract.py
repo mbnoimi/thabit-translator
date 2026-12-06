@@ -5,6 +5,8 @@ import shutil
 import tempfile
 import imageio_ffmpeg
 
+from core.paths import normalize_language_code
+
 
 # --- Prefer system ffmpeg/ffprobe if available ---
 def _get_ffmpeg_bin():
@@ -106,7 +108,9 @@ def extract_subtitles(video, stream_global_idx=None, lang_hint="en"):
 
     tags = target_stream.get("tags", {})
     lang_tag = tags.get("language", lang_hint) or lang_hint
-    lang_code = lang_tag.split("-")[0].lower()
+    lang_code = normalize_language_code(lang_tag.split("-")[0].lower())
+    if not lang_code:
+        lang_code = "en"
     dir_name = os.path.dirname(os.path.abspath(video))
     base_name = os.path.splitext(os.path.basename(video))[0]
     output_path = os.path.join(dir_name, f"{base_name}.{lang_code}.srt")
