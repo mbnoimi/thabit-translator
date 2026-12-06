@@ -140,22 +140,71 @@ public static class SubtitleNaming
         var language = iso2.ToLowerInvariant();
         var iso3 = LanguageCodes.ToIso3(language);
 
-        // Jellyfin's naming: "<stem>.<iso2>.<flag>" or "<stem>.<iso2>.<n>"
-        // The language MUST be the first token after the stem.
-        var first = tokens[0];
-        var firstIsLanguage = string.Equals(first, language, StringComparison.OrdinalIgnoreCase)
-            || (iso3 is not null && string.Equals(first, iso3, StringComparison.OrdinalIgnoreCase));
+        // Find all positions where the language (2 or 3 letter) appears.
+        var languagePositions = new List<int>();
+        for (int i = 0; i < tokens.Length; i++)
+        {
+            var token = tokens[i];
+            if (string.Equals(token, language, StringComparison.OrdinalIgnoreCase) ||
+                (iso3 is not null && string.Equals(token, iso3, StringComparison.OrdinalIgnoreCase)))
+            {
+                languagePositions.Add(i);
+            }
+        }
 
-        if (!firstIsLanguage)
+        if (languagePositions.Count == 0)
         {
             return false;
         }
 
-        // Accept optional Jellyfin flag/index suffixes after the language.
-        var rest = tokens.Skip(1);
-        return rest.Any(token => HostFlags.Contains(token, StringComparer.OrdinalIgnoreCase))
-            || rest.Any(token => int.TryParse(token, out _))
-            || rest.Count() == 0; // plain "<stem>.<iso2>.srt" is also valid
+        // For each language position, check if it's in a valid position.
+        // Valid: language is first token, OR preceded by a marker (AI/synced/nosync).
+        // Invalid: language is preceded ONLY by HostFlags (forced, hi, etc.) - this
+        // is the "flag before language" pattern which is NOT Jellyfin's naming.
+        foreach (var pos in languagePositions)
+        {
+            if (pos == 0)
+            {
+                // Language is first token - valid (our library or Jellyfin plain)
+                return true;
+            }
+
+            // Check tokens before the language.
+            bool hasMarkerBefore = false;
+            bool hasOnlyHostFlagsBefore = true;
+
+            for (int i = 0; i < pos; i++)
+            {
+                var token = tokens[i];
+                if (IsMarker(token))
+                {
+                    hasMarkerBefore = true;
+                    hasOnlyHostFlagsBefore = false;
+                    break;
+                }
+                else if (HostFlags.Contains(token, StringComparer.OrdinalIgnoreCase))
+                {
+                    // HostFlag - continue checking earlier tokens
+                }
+                else
+                {
+                    // Neither marker nor HostFlag (e.g., episode number not in stem)
+                    hasOnlyHostFlagsBefore = false;
+                }
+            }
+
+            if (hasMarkerBefore || !hasOnlyHostFlagsBefore)
+            {
+                // Valid: marker before language, or something other than HostFlags before
+                return true;
+            }
+
+            // Invalid: only HostFlags before this language position.
+            // Continue checking other language positions (if any).
+        }
+
+        // All language positions were preceded only by HostFlags.
+        return false;
     }
 
     /// <summary>
