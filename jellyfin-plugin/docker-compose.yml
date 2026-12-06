@@ -11,7 +11,7 @@ services:
       # Restore first: jprm runs `dotnet clean` before its own restore, and
       # clean fails with NETSDK1064 if the nuget-cache volume was wiped while
       # the bind-mounted obj/ still claims a successful restore.
-      - dotnet restore --force --no-cache && jprm plugin build . -o /out && chown -R ${UID}:${GID} /out
+      - dotnet restore --force --no-cache && jprm plugin build . -o /out
     volumes:
       - ".:/src"
       # The csproj embeds ../../../core/**; inside the container that resolves
@@ -38,13 +38,17 @@ services:
   # freshly built zip into jf-config/plugins/ before starting this, which is
   # exactly the "manual copy" install from the README.
   jellyfin:
-    image: jellyfin/jellyfin:latest
+    image: docker.io/jellyfin/jellyfin:latest
     labels:
       # WUD (What's Up Docker) on this host keeps "updating" this service to a
       # stale nightly image; the plugin must be tested against the stock image,
       # so opt the container out of its watch.
       wud.watch: "false"
-    user: "${UID}:${GID}"
+    # In rootless Docker/Podman, run as root (UID 0) inside the container,
+    # which maps to the host user via user namespace. Specifying
+    # user: "${UID}:${GID}" makes the container run as that UID in the
+    # container namespace, which doesn't match the host UID due to
+    # subuid/subgid mapping.
     ports:
       - "8096:8096"
     volumes:
@@ -52,6 +56,11 @@ services:
       - "./jf-cache:/cache"
       - "${MEDIA_ROOT:-./media-test}:/media:rw"
     restart: unless-stopped
+
+# NOTE: docker-compose.yml and podman-compose.yml must be edited in lockstep.
+# The only intentional difference is the anti-autoupdate label: this file uses
+# wud.watch (What's Up Docker), podman-compose.yml uses
+# io.containers.autoupdate. test.sh picks the file that matches the engine.
 
 volumes:
   nuget-cache:

@@ -155,7 +155,8 @@ public sealed class ThabitScheduledTask : IScheduledTask, IConfigurableScheduled
                 TargetLang = language,
                 SourceLang = LanguageCodes.ToIso2(config.SourceLanguage) ?? "en",
                 SttPolicy = NormalizeSttPolicy(config.SttPolicy),
-                Force = false
+                Force = false,
+                Staging = true
             };
 
             var localDone = done;
@@ -182,7 +183,44 @@ public sealed class ThabitScheduledTask : IScheduledTask, IConfigurableScheduled
 
             if (result.Ok)
             {
-                // The file is already where Jellyfin expects it; make the item pick it up.
+                // Promote the single produced subtitle from staging to
+                // <media folder>/<stem>.<iso2>.srt - the plain name Jellyfin
+                // itself saves and indexes. See: AGENTS.md "Jellyfin manual and
+                // scheduled work" for the design invariant.
+                // The library writes markers inside staging; the plugin owns the
+                // media folder and always places a name Jellyfin indexes.
+                if (job.Staging && result.Path is not null)
+                {
+                    var stagedRoot = Path.GetFullPath(Path.Combine(plugin.DataFolder, "staging"));
+                    var outputPath = result.Path;
+                    if (!File.Exists(outputPath))
+                    {
+                        _logger.LogError("the CLI reported {OutputPath} but no such file exists", outputPath);
+                        result = ThabitJobResult.Failure($"the CLI reported {outputPath} but no such file exists");
+                    }
+                    else if (!Path.GetFullPath(outputPath).StartsWith(stagedRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _logger.LogError("the library wrote outside staging: {OutputPath}", outputPath);
+                        result = ThabitJobResult.Failure($"the library wrote outside staging: {outputPath}");
+                    }
+
+                    var stem = Path.GetFileNameWithoutExtension(video.Path);
+                    var plainName = $"{stem}.{language}.srt";
+                    var mediaFolder = Path.GetDirectoryName(video.Path);
+                    var dest = Path.Combine(mediaFolder ?? string.Empty, plainName);
+
+                    if (!string.IsNullOrEmpty(mediaFolder) && File.Exists(dest))
+                    {
+                        // OccupiesLanguage already prevented the job from running,
+                        // but refuse to overwrite an existing destination anyway.
+                        _logger.LogWarning("Existing destination {Dest} found, refusing to overwrite", dest);
+                    }
+                    else
+                    {
+                        File.WriteAllBytes(dest, result.Bytes ?? Array.Empty<byte>());
+                    }
+                }
+
                 _providerManager.QueueRefresh(
                     video.Id,
                     new MetadataRefreshOptions(new DirectoryService(_fileSystem)),
@@ -304,8 +342,12 @@ public sealed class ThabitScheduledTask : IScheduledTask, IConfigurableScheduled
     /// <summary>
     /// Skip when the library already has the language: our own <c>&lt;stem&gt;.&lt;lang&gt;.srt</c>
     /// (the name rule this project guarantees) or any matching subtitle stream.
+    ///
+    /// The file-scan now uses <see cref="SubtitleNaming.OccupiesLanguage"/>, so the
+    /// four marker names (plain, AI, synced, nosync) plus Jellyfin's own flag and
+    /// index suffixes all count as already-satisfied.
     /// </summary>
-    private static bool HasSubtitle(Video video, string iso2)
+    private bool HasSubtitle(Video video, string iso2)
     {
         var directory = Path.GetDirectoryName(video.Path);
         var stem = Path.GetFileNameWithoutExtension(video.Path);
@@ -314,15 +356,24 @@ public sealed class ThabitScheduledTask : IScheduledTask, IConfigurableScheduled
             return false;
         }
 
-        var iso3 = LanguageCodes.ToIso3(iso2);
-        foreach (var code in new[] { iso2, iso3 }.Where(static c => !string.IsNullOrEmpty(c)).Distinct(StringComparer.OrdinalIgnoreCase))
+        // Check on-disk subtitles against the full naming grammar.
+        try
         {
-            if (File.Exists(Path.Combine(directory, stem + "." + code + ".srt")))
+            foreach (var entry in Directory.EnumerateFiles(directory))
             {
-                return true;
+                var name = Path.GetFileName(entry);
+                if (SubtitleNaming.OccupiesLanguage(name, stem, iso2))
+                {
+                    return true;
+                }
             }
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogDebug(ex, "Could not scan {Directory} for existing subtitles", directory);
+        }
 
+        // Check embedded/text-subtitle streams (unrelated to naming).
         foreach (var stream in video.GetMediaStreams())
         {
             if (stream.Type != MediaStreamType.Subtitle || !stream.IsTextSubtitleStream)
@@ -337,7 +388,7 @@ public sealed class ThabitScheduledTask : IScheduledTask, IConfigurableScheduled
         }
 
         var metadata = video.GetInternalMetadataPath();
-        foreach (var code in new[] { iso2, iso3 }
+        foreach (var code in new[] { iso2, LanguageCodes.ToIso3(iso2) }
                      .Where(static c => !string.IsNullOrEmpty(c))
                      .Distinct(StringComparer.OrdinalIgnoreCase))
         {
