@@ -45,6 +45,57 @@ BUILD_YAML="$PLUGIN_DIR/build.yaml"
 PYPROJECT="$CORE_DIR/pyproject.toml"
 DIST_DIR="${DIST_DIR:-$REPO_DIR/dist}"
 
+# Detect container engine and compose command (mirrors test.sh logic exactly)
+detect_compose() {
+    if [ -n "${THABIT_COMPOSE:-}" ]; then
+        echo "$THABIT_COMPOSE"
+        return 0
+    fi
+    # Match test.sh priority: podman-compose (standalone) before docker compose
+    if command -v podman-compose >/dev/null 2>&1; then
+        echo "podman-compose"
+        return 0
+    fi
+    if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+        echo "docker compose"
+        return 0
+    fi
+    if command -v docker-compose >/dev/null 2>&1; then
+        echo "docker-compose"
+        return 0
+    fi
+    return 1
+}
+
+COMPOSE="$(detect_compose)" || true
+
+# Compose file that matches the engine
+COMPOSE_FILE=""
+case "$COMPOSE" in
+    podman*)    COMPOSE_FILE="$PLUGIN_DIR/podman-compose.yml" ;;
+    docker*)    COMPOSE_FILE="$PLUGIN_DIR/docker-compose.yml" ;;
+esac
+
+# Helper: run compose command with UID/GID and correct file
+compose_run() {
+    env UID="$(id -u)" GID="$(id -g)" $COMPOSE ${COMPOSE_FILE:+-f "$COMPOSE_FILE"} "$@"
+}
+
+# Detect container runtime for direct commands (build/run)
+detect_runtime() {
+    if command -v podman >/dev/null 2>&1; then
+        echo "podman"
+        return 0
+    fi
+    if command -v docker >/dev/null 2>&1; then
+        echo "docker"
+        return 0
+    fi
+    return 1
+}
+
+RUNTIME="$(detect_runtime)" || true
+
 log()  { printf '\n==> %s\n' "$*"; }
 die()  { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
@@ -224,8 +275,11 @@ PY
 
 # -------------------------------------------------------------- plugin zip
 build_plugin() {
-    log "building the Jellyfin plugin zip (docker compose plugin-build)"
-    (cd "$PLUGIN_DIR" && env UID="$(id -u)" GID="$(id -g)" docker compose run --rm plugin-build) \
+    log "building the Jellyfin plugin zip ($COMPOSE plugin-build)"
+    if [ -z "$COMPOSE" ]; then
+        die "no container engine found (need podman-compose, docker compose, or docker-compose)"
+    fi
+    (cd "$PLUGIN_DIR" && compose_run run --rm plugin-build) \
         || die "plugin build failed"
 
     local zip
@@ -309,12 +363,18 @@ PY
 # The wheel/sdist are built inside the packaging image (host Python and pipx
 # are never invoked) and land next to the plugin zip in $DIST_DIR.
 build_pipx() {
-    log "building the pipx sdist + wheel (Docker, host Python untouched)"
-    docker build -q -f "$CORE_DIR/Dockerfile.pipx-test" -t thabit/pipx-build:local "$SRC_DIR" \
+    log "building the pipx sdist + wheel ($RUNTIME, host Python untouched)"
+    if [ -z "$RUNTIME" ]; then
+        die "no container runtime found (need podman or docker)"
+    fi
+    $RUNTIME build -q -f "$CORE_DIR/Dockerfile.pipx-test" -t thabit/pipx-build:local "$SRC_DIR" \
         || die "packaging image build failed"
 
-    docker run --rm \
-        -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+    # In rootless Podman, the container runs as root (UID 0) which maps to the
+    # host user via user namespaces. The chown fails on the mounted volume
+    # because the host filesystem doesn't allow ownership changes. Files created
+    # in the mounted /dist are already accessible by the host user, so skip chown.
+    $RUNTIME run --rm \
         -v "$DIST_DIR":/dist \
         -v thabit-pip-cache:/root/.cache/pip \
         thabit/pipx-build:local \
@@ -326,8 +386,7 @@ build_pipx() {
                  cp /work/README.md /work/LICENSE .
                  rm -rf dist ./*.egg-info
                  python -m build --outdir /dist
-                 twine check /dist/*.whl /dist/*.tar.gz
-                 chown -R "$HOST_UID:$HOST_GID" /dist' \
+                 twine check /dist/*.whl /dist/*.tar.gz' \
         || die "pipx artifact build failed"
 
     printf '    %s\n' "$DIST_DIR"/thabit_translator-*.whl "$DIST_DIR"/thabit_translator-*.tar.gz

@@ -132,24 +132,17 @@ public static class SubtitleNaming
         var tokens = name[(stem.Length + 1)..]
             .Split(new[] { '.' }, StringSplitOptions.RemoveEmptyEntries);
 
+        if (tokens.Length == 0)
+        {
+            return false;
+        }
+
         var language = iso2.ToLowerInvariant();
         var iso3 = LanguageCodes.ToIso3(language);
 
-        foreach (var token in tokens)
-        {
-            if (string.Equals(token, language, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-
-            if (iso3 is not null && string.Equals(token, iso3, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        // "<stem>.<iso2>.<flag>" or "<stem>.<iso2>.<n>" - Jellyfin's own naming.
-        var first = tokens.Length > 0 ? tokens[0] : string.Empty;
+        // Jellyfin's naming: "<stem>.<iso2>.<flag>" or "<stem>.<iso2>.<n>"
+        // The language MUST be the first token after the stem.
+        var first = tokens[0];
         var firstIsLanguage = string.Equals(first, language, StringComparison.OrdinalIgnoreCase)
             || (iso3 is not null && string.Equals(first, iso3, StringComparison.OrdinalIgnoreCase));
 
@@ -158,9 +151,11 @@ public static class SubtitleNaming
             return false;
         }
 
+        // Accept optional Jellyfin flag/index suffixes after the language.
         var rest = tokens.Skip(1);
         return rest.Any(token => HostFlags.Contains(token, StringComparer.OrdinalIgnoreCase))
-            || rest.Any(token => int.TryParse(token, out _));
+            || rest.Any(token => int.TryParse(token, out _))
+            || rest.Count() == 0; // plain "<stem>.<iso2>.srt" is also valid
     }
 
     /// <summary>
@@ -181,14 +176,14 @@ public static class SubtitleNaming
         var stem = dot > 0 ? name[..dot] : name;
 
         // _subtitle_base: peel trailing language / marker tokens repeatedly.
-        // It only recognises 2-letter codes (normalize_language_code), so "ara"
-        // survives here and is stripped by LanguageOf's 3-letter handling below.
+        // Uses ToIso2 (accepts both 2- and 3-letter codes) to match Python's
+        // normalize_language_code behavior.
         var parts = stem.Split(new[] { '.' }, StringSplitOptions.RemoveEmptyEntries).ToList();
         var changed = false;
         while (parts.Count > 1)
         {
             var last = parts[^1];
-            if (IsMarker(last) || LanguageCodes.IsIso2(last))
+            if (IsMarker(last) || LanguageCodes.ToIso2(last) is not null)
             {
                 parts.RemoveAt(parts.Count - 1);
                 changed = true;
