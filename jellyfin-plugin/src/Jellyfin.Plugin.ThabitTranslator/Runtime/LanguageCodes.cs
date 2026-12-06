@@ -11,9 +11,45 @@ namespace Jellyfin.Plugin.ThabitTranslator.Runtime;
 /// Jellyfin hands us 3-letter codes ("ara"), the ThabitTranslator library works
 /// with 2-letter codes ("ar"), and the saved file name must be the 2-letter form
 /// (&lt;stem&gt;.ar.srt).
+///
+/// The 2-letter set in <see cref="Iso2Codes"/> mirrors <c>_ISO2_CODES</c> in
+/// <c>src/core/thabit_translator/core/paths.py</c>, which is the source of
+/// truth: a language added there must be added here too.
+///
+/// Note the deliberate asymmetry with the Python side: <see cref="ToIso2"/>
+/// passes an unknown 2-letter code through unchanged (see
+/// <c>ParseListNormalizesDeduplicatesAndKeepsOrder</c> in the tests), because
+/// ISO-639-1 has more languages than this plugin knows by name and dropping a
+/// real one would be worse than letting a typo surface as "no subtitle found".
+/// Use <see cref="IsIso2"/> when a caller genuinely needs validation.
 /// </summary>
 public static class LanguageCodes
 {
+    /// <summary>
+    /// Every ISO-639-1 code, transcribed from <c>_ISO2_CODES</c> in
+    /// <c>src/core/thabit_translator/core/paths.py</c>. Used by
+    /// <see cref="IsIso2"/>; not consulted by <see cref="ToIso2"/>.
+    /// </summary>
+    private static readonly HashSet<string> Iso2Codes = new(StringComparer.Ordinal)
+    {
+        "aa", "ab", "ae", "af", "ak", "am", "an", "ar", "as", "av", "ay", "az",
+        "ba", "be", "bg", "bi", "bm", "bn", "bo", "br", "bs", "ca", "ce", "ch",
+        "co", "cr", "cs", "cu", "cv", "cy", "da", "de", "dv", "dz", "ee", "el",
+        "en", "eo", "es", "et", "eu", "fa", "ff", "fi", "fj", "fo", "fr", "fy",
+        "ga", "gd", "gl", "gn", "gu", "gv", "ha", "he", "hi", "ho", "hr", "ht",
+        "hu", "hy", "hz", "ia", "id", "ie", "ig", "ii", "ik", "io", "is", "it",
+        "iu", "ja", "jv", "ka", "kg", "ki", "kj", "kk", "kl", "km", "kn", "ko",
+        "kr", "ks", "ku", "kv", "kw", "ky", "la", "lb", "lg", "li", "ln", "lo",
+        "lt", "lu", "lv", "mg", "mh", "mi", "mk", "ml", "mn", "mr", "ms", "mt",
+        "my", "na", "nb", "nd", "ne", "ng", "nl", "nn", "no", "nr", "nv", "ny",
+        "oc", "oj", "om", "or", "os", "pa", "pi", "pl", "ps", "pt", "qu", "rm",
+        "rn", "ro", "ru", "rw", "sa", "sc", "sd", "se", "sg", "si", "sk", "sl",
+        "sm", "sn", "so", "sq", "sr", "ss", "st", "su", "sv", "sw", "ta", "te",
+        "tg", "th", "ti", "tk", "tl", "tn", "to", "tr", "ts", "tt", "tw", "ty",
+        "ug", "uk", "ur", "uz", "ve", "vi", "vo", "wa", "wo", "xh", "yi", "yo",
+        "za", "zh", "zu"
+    };
+
     private static readonly Dictionary<string, string> Iso2To3 = new(StringComparer.Ordinal)
     {
         ["af"] = "afr", ["am"] = "amh", ["ar"] = "ara", ["az"] = "aze", ["be"] = "bel",
@@ -104,6 +140,19 @@ public static class LanguageCodes
     /// </summary>
     public static string DisplayThreeLetter(string? code)
         => ToIso3(code) ?? code?.Trim().ToLowerInvariant() ?? string.Empty;
+
+    /// <summary>
+    /// True when <paramref name="code"/> is a real ISO-639-1 code, i.e. one of
+    /// the two-letter codes in <see cref="Iso2Codes"/>. Unlike
+    /// <see cref="ToIso2"/>, which passes an unknown two-letter token through
+    /// unchanged, this rejects it - use it where a phantom language would be
+    /// harmful (a filename token such as the "AI" marker).
+    /// </summary>
+    public static bool IsIso2(string? code)
+    {
+        var normalized = Normalize(code);
+        return normalized is { Length: 2 } && Iso2Codes.Contains(normalized);
+    }
 
     /// <summary>
     /// Parses a comma/semicolon/whitespace separated list of language codes into

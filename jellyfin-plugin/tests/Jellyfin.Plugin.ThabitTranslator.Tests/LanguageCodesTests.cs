@@ -59,12 +59,32 @@ public class LanguageCodesTests
         Assert.Null(LanguageCodes.ToIso3("subtitle"));
     }
 
+    [Theory]
+    [InlineData("ar", true)]
+    [InlineData("AR", true)]
+    [InlineData("en", true)]
+    [InlineData("zh", true)]
+    [InlineData("ara", false)]  // 3-letter form, not ISO-639-1
+    [InlineData("zz", false)]   // two letters, but not a real ISO-639-1 code
+    [InlineData("AI", false)]   // the AI marker must never validate as a language
+    [InlineData("english", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void IsIso2_ValidatesAgainstTheRealCodeSet(string? code, bool expected)
+    {
+        // Unlike ToIso2 (which passes unknown 2-letter tokens through, by
+        // design), IsIso2 rejects them - use it where a phantom language would
+        // be harmful.
+        Assert.Equal(expected, LanguageCodes.IsIso2(code));
+    }
+
     [Fact]
     public void ParseListNormalizesDeduplicatesAndKeepsOrder()
     {
         // Two-letter codes pass through unvalidated: ISO-639-1 has more languages
         // than this plugin knows by name, and dropping a real one would be worse
-        // than letting a typo surface as "no subtitle found" in the log.
+        // than letting a typo surface as "no subtitle found" in the log. Use
+        // IsIso2 when a caller needs real validation.
         var parsed = LanguageCodes.ParseList("ara, en ,EN; fr  ,zz, 2");
 
         Assert.Equal(new[] { "ar", "en", "fr", "zz" }, parsed);

@@ -187,8 +187,13 @@ public sealed class ThabitSubtitleProvider : ISubtitleProvider
     /// into <c>&lt;stem&gt;.&lt;lang&gt;.0.srt</c>, and because this project's output
     /// name (<c>&lt;stem&gt;.&lt;lang&gt;.srt</c>) must never be clobbered by a run
     /// nobody asked for.
+    ///
+    /// The media-folder scan uses <see cref="SubtitleNaming.OccupiesLanguage"/>, so
+    /// the four marker names (plain, AI, synced, nosync) plus Jellyfin's own flag
+    /// and index suffixes all count as already-satisfied. Mirrors
+    /// <see cref="ThabitScheduledTask.HasSubtitle"/>.
     /// </summary>
-    private static string? ExistingSubtitle(Video video, string iso2)
+    private string? ExistingSubtitle(Video video, string iso2)
     {
         var stem = Path.GetFileNameWithoutExtension(video.Path ?? string.Empty);
         if (string.IsNullOrEmpty(stem))
@@ -196,20 +201,23 @@ public sealed class ThabitSubtitleProvider : ISubtitleProvider
             return null;
         }
 
-        var codes = new[] { iso2, LanguageCodes.ToIso3(iso2) }
-            .Where(static code => !string.IsNullOrEmpty(code))
-            .Distinct(StringComparer.OrdinalIgnoreCase);
-
         var folder = video.ContainingFolderPath;
         if (!string.IsNullOrEmpty(folder))
         {
-            foreach (var code in codes)
+            try
             {
-                var candidate = Path.Combine(folder, stem + "." + code + ".srt");
-                if (File.Exists(candidate))
+                foreach (var entry in Directory.EnumerateFiles(folder))
                 {
-                    return candidate;
+                    var name = Path.GetFileName(entry);
+                    if (SubtitleNaming.OccupiesLanguage(name, stem, iso2))
+                    {
+                        return entry;
+                    }
                 }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogDebug(ex, "Could not scan media folder {Folder} for existing subtitles", folder);
             }
         }
 
