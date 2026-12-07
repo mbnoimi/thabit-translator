@@ -33,6 +33,9 @@ public sealed record ThabitJob
     /// </summary>
     public bool Staging { get; init; }
 
+    /// <summary>When true, downloaded subtitles that are not exact hash matches are aligned with ffsubsync.</summary>
+    public bool UseFfsubsync { get; init; } = false;
+
     /// <summary>Deduplication key: the same item + language never runs twice at once.</summary>
     public string Key => ItemId.ToString("N") + ":" + TargetLang;
 }
@@ -172,6 +175,11 @@ public sealed class ThabitRunner
         if (job.Force)
         {
             arguments.Add("--force");
+        }
+
+        if (job.UseFfsubsync)
+        {
+            arguments.Add("--ffsubsync");
         }
 
         var run = await ExecuteCliAsync(plugin, python.Path!, arguments, progress, cancellationToken).ConfigureAwait(false);

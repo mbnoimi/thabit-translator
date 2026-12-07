@@ -74,6 +74,7 @@ public static class ConfigWriter
         sb.AppendLine("default_target_lang = " + primaryTarget);
         sb.AppendLine("verbose = true");
         sb.AppendLine("cache_dir = " + Value(cacheDir));
+        sb.AppendLine("use_ffsubsync = " + (config.UseFfsubsync ? "true" : "false"));
         sb.AppendLine();
         sb.AppendLine("[providers]");
         sb.AppendLine("enabled = " + providers);

@@ -159,6 +159,55 @@ public sealed class ThabitApiController : ControllerBase
 
         return new ThabitRunResponse { Started = true };
     }
+
+    /// <summary>
+    /// Clears the plugin cache directories (Vosk models, Argos packages, temporary files).
+    /// </summary>
+    [HttpPost("clear-cache")]
+    public ActionResult<ThabitClearCacheResponse> ClearCache()
+    {
+        var plugin = Plugin.Instance;
+        if (plugin is null)
+        {
+            return new ThabitClearCacheResponse { Cleared = false, Reason = "the plugin is not loaded" };
+        }
+
+        try
+        {
+            var dataFolder = plugin.DataFolder;
+
+            var dirsToClear = new[]
+            {
+                // Main cache directories
+                Path.Combine(dataFolder, "home", ".cache", "thabit_translator"),
+                Path.Combine(dataFolder, "home", ".cache", "vosk"),
+                Path.Combine(dataFolder, "home", ".cache", "argos-translate"),
+                // Staging directory (contains symlinked videos and produced subtitles)
+                Path.Combine(dataFolder, "staging"),
+            };
+
+            int cleared = 0;
+            foreach (var dir in dirsToClear)
+            {
+                if (Directory.Exists(dir))
+                {
+                    Directory.Delete(dir, recursive: true);
+                    cleared++;
+                    _logger.LogInformation("Cleared cache directory: {Dir}", dir);
+                }
+            }
+
+            // Recreate the staging directory for future use
+            Directory.CreateDirectory(Path.Combine(dataFolder, "staging"));
+
+            return new ThabitClearCacheResponse { Cleared = true, Reason = $"Cleared {cleared} cache director(ies) including staging subtitles." };
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to clear cache.");
+            return new ThabitClearCacheResponse { Cleared = false, Reason = ex.Message };
+        }
+    }
 }
 
 /// <summary>Response of <c>GET /ThabitTranslator/status</c>.</summary>
@@ -199,6 +248,14 @@ public sealed class ThabitStatus
 public sealed class ThabitRunResponse
 {
     public bool Started { get; set; }
+
+    public string? Reason { get; set; }
+}
+
+/// <summary>Response of <c>POST /ThabitTranslator/clear-cache</c>.</summary>
+public sealed class ThabitClearCacheResponse
+{
+    public bool Cleared { get; set; }
 
     public string? Reason { get; set; }
 }

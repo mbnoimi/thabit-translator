@@ -128,6 +128,19 @@
                     </div>
 
                     <div class="verticalSection">
+                        <h2>Subtitle sync</h2>
+                        <label class="checkboxContainer">
+                            <input is="emby-checkbox" type="checkbox" id="thabitUseFfsubsync" />
+                            <span>Align downloaded subtitles with ffsubsync (adds .synced/.nosync markers)</span>
+                        </label>
+                        <div class="fieldDescription">
+                            When enabled, subtitles downloaded by title match (not exact file hash) are time-aligned to the video using ffsubsync.
+                            The output file is tagged <code>.synced</code> on success or <code>.nosync</code> if alignment could not be verified.
+                            This is off by default because ffsubsync can take several minutes per video and may fail on some formats.
+                        </div>
+                    </div>
+
+                    <div class="verticalSection">
                         <h2>Automatic sweep</h2>
                         <label class="checkboxContainer">
                             <input is="emby-checkbox" type="checkbox" id="thabitAutoEnabled" />
@@ -169,6 +182,10 @@
                     <div style="margin-top:1em;">
                         <button is="emby-button" type="button" id="thabitPrepare" class="raised block"><span>Prepare Python runtime</span></button>
                         <div class="fieldDescription">Preparation starts automatically when Jellyfin starts. This button retries it manually: it downloads a portable Python when the server has none (about 35 MB, once) and creates the Python environment (first time about 1.6 GB of packages and a few minutes). Progress appears in the log below.</div>
+                    </div>
+                    <div style="margin-top:1em;">
+                        <button is="emby-button" type="button" id="thabitClearCache" class="raised block"><span>Clear plugin cache</span></button>
+                        <div class="fieldDescription">Removes the ThabitTranslator cache directories (Vosk models, Argos packages, ffsubsync temporary files) from the plugin data folder. Use this if you suspect stale cache data or want to free up disk space.</div>
                     </div>
 
                     <h3 style="margin-top:1em; margin-bottom:0.5em;">Last output of the translator</h3>
@@ -237,6 +254,7 @@
                         setText('#thabitAutoMaxItems', config.AutoTaskMaxItems);
                         setChecked('#thabitAutoEnabled', config.AutoTaskEnabled);
                         setChecked('#thabitAutoUseLibraryLanguages', config.AutoTaskUseLibraryLanguages);
+                        setChecked('#thabitUseFfsubsync', config.UseFfsubsync);
                         enabledProviders(config);
                     });
                 }
@@ -259,6 +277,7 @@
                         config.AutoTaskEnabled = get('#thabitAutoEnabled').checked;
                         config.AutoTaskUseLibraryLanguages = get('#thabitAutoUseLibraryLanguages').checked;
                         config.AutoTaskMaxItems = Math.max(0, parseInt(get('#thabitAutoMaxItems').value, 10) || 0);
+                        config.UseFfsubsync = get('#thabitUseFfsubsync').checked;
 
                         return ApiClient.updatePluginConfiguration(PLUGIN_ID, config)
                             .then(Dashboard.processPluginConfigurationUpdateResult)
@@ -340,6 +359,23 @@
                     });
                 }
 
+                function clearCache() {
+                    Dashboard.showLoadingMsg();
+                    api('ThabitTranslator/clear-cache', 'POST').then(function (response) {
+                        Dashboard.hideLoadingMsg();
+                        Dashboard.alert({
+                            title: 'Thabit Translator',
+                            message: response && response.Cleared
+                                ? 'Plugin cache cleared successfully.'
+                                : 'Not cleared: ' + ((response && response.Reason) || 'unknown reason')
+                        });
+                        refreshStatus();
+                    }).catch(function (err) {
+                        Dashboard.hideLoadingMsg();
+                        Dashboard.alert({ title: 'Thabit Translator', message: err });
+                    });
+                }
+
                 var page = document.querySelector('.configPage');
                 if (page && !page.thabitBound) {
                     page.thabitBound = true;
@@ -355,6 +391,9 @@
 
                     var prepareButton = get('#thabitPrepare');
                     if (prepareButton) { prepareButton.addEventListener('click', prepare); }
+
+                    var clearCacheButton = get('#thabitClearCache');
+                    if (clearCacheButton) { clearCacheButton.addEventListener('click', clearCache); }
 
                     var refreshButton = get('#thabitRefresh');
                     if (refreshButton) { refreshButton.addEventListener('click', refreshStatus); }

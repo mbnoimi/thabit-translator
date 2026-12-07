@@ -37,6 +37,7 @@ public class ConfigWriterTests
         Assert.Contains("default_target_lang = ar", rendered);
         Assert.Contains("verbose = true", rendered);
         Assert.Contains("cache_dir = /config/plugins/X/home/.cache/thabit_translator", rendered);
+        Assert.Contains("use_ffsubsync = false", rendered);
         Assert.Contains("[providers]", rendered);
         Assert.Contains("enabled = opensubtitles,subdl", rendered);
     }
@@ -59,6 +60,17 @@ public class ConfigWriterTests
         {
             Assert.True(sections[i] > sections[i - 1], $"section {i} is out of order");
         }
+    }
+
+    [Fact]
+    public void Render_RespectsUseFfsubsyncSetting()
+    {
+        var config = Sample();
+        config.UseFfsubsync = true;
+
+        var rendered = ConfigWriter.Render(config, "/tmp/cache");
+
+        Assert.Contains("use_ffsubsync = true", rendered);
     }
 
     [Fact]

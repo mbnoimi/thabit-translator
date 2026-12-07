@@ -122,6 +122,7 @@ def route_download(args):
     print_keyval("Language", lang)
     if args.query:
         print_keyval("Query", args.query)
+    print_keyval("ffsubsync", "enabled" if getattr(args, "ffsubsync", False) else "disabled")
     
     info = download_subtitle(
         args.video,
@@ -136,12 +137,14 @@ def route_download(args):
         with_info=True,
     )
     result = info.path if info else None
+    use_ffsubsync = getattr(args, "ffsubsync", False) or config["settings"].get("use_ffsubsync", False)
     if result and not info.hash_match:
         result = sync_subtitle(
             args.video,
             result,
             lang,
             verbose=bool(config["settings"].get("verbose")),
+            enabled=use_ffsubsync,
         ).path
     print_step(1, 1, "Downloading subtitles", "done" if result else "error")
     if result:
@@ -210,6 +213,7 @@ def route_auto(args):
         print_keyval("Target", args.tgt)
     if args.src:
         print_keyval("Source", args.src)
+    print_keyval("ffsubsync", "enabled" if getattr(args, "ffsubsync", False) else "disabled")
 
     result = run_auto_mode(
         args.input,
@@ -219,6 +223,7 @@ def route_auto(args):
         verbose=bool(config["settings"].get("verbose", False)),
         force=getattr(args, "force", False),
         stt=getattr(args, "stt", "ask"),
+        use_ffsubsync=getattr(args, "ffsubsync", False) or config["settings"].get("use_ffsubsync", False),
     )
 
     if result:
@@ -380,6 +385,7 @@ def build_parser():
     p_download.add_argument("--select", type=int, default=None, help="Select subtitle by index (0-based)")
     p_download.add_argument("--auto", dest="auto_select", action="store_true", default=True, help="Auto-select best subtitle (default)")
     p_download.add_argument("--no-auto", dest="auto_select", action="store_false", help="Disable auto-selection")
+    p_download.add_argument("--ffsubsync", action="store_true", default=False, help="Enable ffsubsync alignment for non-hash downloads (default: off)")
     p_download.add_argument("-c", "--config", default=None, help="Config file path")
 
     p_stt = subparsers.add_parser("stt", help="Generate subtitles from video speech (AI STT)")
@@ -403,6 +409,7 @@ def build_parser():
     p_auto.add_argument("--stt", choices=["ask", "yes", "no"], default="ask",
                         help="When nothing can produce a subtitle (providers blocked/empty, no embedded track): "
                              "ask (default, prompts on a terminal), yes (run STT), no (skip the video)")
+    p_auto.add_argument("--ffsubsync", action="store_true", default=False, help="Enable ffsubsync alignment for non-hash downloads (default: off)")
 
     return parser
 
