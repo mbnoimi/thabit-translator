@@ -1,6 +1,6 @@
 name: Thabit Translator
 guid: 993545e6-8c2c-4074-bec4-8af2a39a976b
-version: 0.3.2.0
+version: 0.3.3.0
 targetAbi: 10.11.0.0
 framework: net9.0
 overview: Fetch, extract and translate subtitles using the ThabitTranslator library.
@@ -19,7 +19,7 @@ category: Media playback
 artifacts:
   - Jellyfin.Plugin.ThabitTranslator.dll
 changelog: >
-  0.3.2.0: 0.3.2.0: Fix TV client language detection (also check ThreeLetterISOLanguageName for Wholphin/Android TV); 0.3.1.0: Fix Thabit subtitle provider not appearing on Jellyfin TV/Android TV during playback (allow IsAutomated requests with specific language); 0.3.0.0: Make ffsubsync optional (CLI flag --ffsubsync, Jellyfin config checkbox, default off); add multi-subtitle selection in Jellyfin download dialog (Search CLI command, provider search functions, SubtitleSearchResult model); preserve AI/synced/nosync provenance markers in subtitle filenames; fix Jellyfin duplicate subtitle issue (background cleanup of .ar.srt duplicate); keep intermediate subtitle files after translation (extracted/downloaded + AI versions both persist); add Clear Cache button in Jellyfin config page.
+  0.3.3.0: 0.3.3.0: Fix compilation error - remove non-existent ThreeLetterISOLanguageName property from SubtitleSearchRequest (TV clients use TwoLetterISOLanguageName/Language); 0.3.2.0: Fix TV client language detection (also check ThreeLetterISOLanguageName for Wholphin/Android TV); 0.3.1.0: Fix Thabit subtitle provider not appearing on Jellyfin TV/Android TV during playback (allow IsAutomated requests with specific language); 0.3.0.0: Make ffsubsync optional (CLI flag --ffsubsync, Jellyfin config checkbox, default off); add multi-subtitle selection in Jellyfin download dialog (Search CLI command, provider search functions, SubtitleSearchResult model); preserve AI/synced/nosync provenance markers in subtitle filenames; fix Jellyfin duplicate subtitle issue (background cleanup of .ar.srt duplicate); keep intermediate subtitle files after translation (extracted/downloaded + AI versions both persist); add Clear Cache button in Jellyfin config page.
   0.2.1.0: Minor version bump with deploy.sh Podman/rootless fixes and SubtitleNaming test corrections.
   0.1.2.0: Preserve AI/synced/nosync provenance markers in subtitle filenames on disk; remove manual "Run sweep now" button (use Scheduled Tasks); enhance config page with grouped languages, provider quota hints, placeholders, and theme-aware styling.
   0.1.1.0: Fix translate mode output filename (strips existing language suffix before adding .AI.<lang>); add progress reporting during STT audio processing (shows % every ~5%).
