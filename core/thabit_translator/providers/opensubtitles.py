@@ -11,12 +11,29 @@ import hashlib
 import requests
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
+from typing import Optional, List, Dict, Any
 from core.config import extract_imdb_id
 from core.match import is_relevant, episode_key, show_title, feature_episode, NO_MATCH
 from providers.limits import block, is_blocked, wait_then_retry
 
 # The only provider with a real file-hash lookup (the others match on title).
 SUPPORTS_HASH = True
+
+
+@dataclass
+class SubtitleSearchResult:
+    """Metadata for a subtitle available for download."""
+    provider: str
+    subtitle_id: str  # provider-specific ID (file_id for OpenSubtitles)
+    language: str
+    release: str
+    rating: float
+    download_count: int
+    fps: str
+    hearing_impaired: bool
+    from_trusted: bool
+    machine_translated: bool
+    upload_date: Optional[str] = None
 
 # Constants
 API_BASE = "https://api.opensubtitles.com/api/v1"
@@ -608,6 +625,329 @@ def download_opensubtitles(video_path, config, language, query=None, use_hash=Tr
     except requests.RequestException as e:
         if verbose:
             print(f"[WARN] OpenSubtitles network error: {e}")
+        return None
+    except json.JSONDecodeError as e:
+        if verbose:
+            print(f"[WARN] OpenSubtitles JSON error: {e}")
+        return None
+    except Exception as e:
+        if verbose:
+            print(f"[WARN] OpenSubtitles unexpected error: {e}")
+        return None
+
+
+def search_opensubtitles(
+    video_path: str,
+    config: dict,
+    language: str,
+    query: Optional[str] = None,
+    use_hash: bool = True,
+) -> List[SubtitleSearchResult]:
+    """
+    Search for available subtitles on OpenSubtitles without downloading.
+    
+    Returns a list of SubtitleSearchResult objects with metadata for each
+    available subtitle. The caller can then present these to the user for selection.
+    """
+    verbose = config['settings'].get('verbose', False)
+    api_key = config['opensubtitles'].get('api_key', '').strip().strip('"\'')
+    
+    if not api_key:
+        if verbose:
+            print("[WARN] OpenSubtitles: no API key configured")
+        return []
+    
+    if quota_exhausted():
+        if verbose:
+            print("[WARN] OpenSubtitles: daily download quota exhausted")
+        return []
+    
+    if is_blocked("opensubtitles"):
+        return []
+    
+    video_basename = os.path.basename(video_path)
+    
+    # Get or refresh JWT token
+    token, base_url = _load_token(config, verbose)
+    if not token:
+        if not config['opensubtitles'].get('username', '').strip() or not config['opensubtitles'].get('password', '').strip():
+            if verbose:
+                print("[WARN] OpenSubtitles: no username/password configured")
+            return []
+        token, base_url = _login(config, verbose)
+        if not token:
+            return []
+    
+    api_host = base_url or 'api.opensubtitles.com'
+    headers = _get_headers(config, token)
+    search_url = f"https://{api_host}/api/v1/subtitles"
+    search_key = query or os.path.splitext(video_basename)[0]
+    want = episode_key(search_key)
+    fallback_params = None
+    search_params = {'languages': language}
+    
+    if use_hash:
+        file_hash = _calculate_file_hash(video_path)
+        if file_hash:
+            search_params['moviehash'] = file_hash
+            if verbose:
+                print("-> OpenSubtitles: searching by file hash")
+    
+    if 'moviehash' not in search_params:
+        series_id = None
+        if want:
+            series_id = _resolve_series_id(
+                show_title(search_key), search_url, headers, config, verbose
+            )
+        
+        if series_id:
+            search_params = {
+                'languages': language,
+                'parent_imdb_id': series_id,
+                'season_number': want[0],
+                'episode_number': want[1],
+            }
+            fallback_params = {
+                'languages': language,
+                'parent_imdb_id': series_id,
+                'season_number': want[0],
+            }
+            if verbose:
+                print(
+                    f"-> OpenSubtitles: searching {show_title(search_key)!r} "
+                    f"S{want[0]:02d}E{want[1]:02d} (series tt{series_id})"
+                )
+        elif query:
+            search_params['query'] = query
+            if verbose:
+                print(f"-> OpenSubtitles: searching by query '{query}'")
+        else:
+            imdb_id = extract_imdb_id(video_basename)
+            if imdb_id:
+                search_params['imdb_id'] = imdb_id.replace('tt', '')
+                if verbose:
+                    print(f"-> OpenSubtitles: searching by IMDB ID {imdb_id}")
+            else:
+                search_params['query'] = search_key
+                if verbose:
+                    print(f"-> OpenSubtitles: searching by filename '{search_key}'")
+    
+    # Search for subtitles
+    try:
+        attempts = [search_params] + ([fallback_params] if fallback_params else [])
+        all_subtitles = []
+        by_hash = 'moviehash' in search_params
+        
+        for attempt, params in enumerate(attempts):
+            if verbose:
+                print(f"-> OpenSubtitles: GET {search_url} params={params}")
+            
+            resp, headers = _api_get(search_url, params, headers, config, verbose)
+            if resp is None:
+                continue
+            
+            if resp.status_code == 429 and wait_then_retry(resp):
+                resp, headers = _api_get(search_url, params, headers, config, verbose)
+                if resp is None:
+                    continue
+            
+            if resp.status_code == 429:
+                block(
+                    "opensubtitles",
+                    "the OpenSubtitles API is rate limiting this key",
+                    resp,
+                )
+                return []
+            
+            if resp.status_code != 200:
+                if verbose:
+                    print(f"[WARN] OpenSubtitles search failed: {resp.status_code} - {resp.text[:200]}")
+                continue
+            
+            subtitles = resp.json().get('data', [])
+            by_hash = 'moviehash' in params
+            if subtitles:
+                all_subtitles.extend(subtitles)
+                break
+            if attempt + 1 < len(attempts) and verbose:
+                print("-> OpenSubtitles: exact episode lookup was empty, widening to the whole season")
+        
+        if not all_subtitles:
+            if verbose:
+                print("[WARN] OpenSubtitles: No subtitles found")
+            return []
+        
+        # Collect all candidates with file IDs
+        candidates = []
+        for sub in all_subtitles:
+            attrs = sub.get('attributes', {})
+            files = attrs.get('files', [])
+            if not files:
+                continue
+            file_id = files[0].get('file_id')
+            if not file_id:
+                continue
+            
+            # Hard-reject results that are clearly another episode/title
+            name = attrs.get('release') or attrs.get('title') or ''
+            if not is_relevant(
+                name, search_key, by_hash,
+                feature_episode(attrs.get('feature_details')),
+                want,
+            ):
+                continue
+            
+            try:
+                rating = float(attrs.get('rating', 0) or 0)
+            except (ValueError, TypeError):
+                rating = 0
+            try:
+                downloads = int(attrs.get('download_count', 0) or 0)
+            except (ValueError, TypeError):
+                downloads = 0
+            
+            candidates.append(SubtitleSearchResult(
+                provider="opensubtitles",
+                subtitle_id=str(file_id),
+                language=attrs.get('language', language),
+                release=name or "Unknown release",
+                rating=rating,
+                download_count=downloads,
+                fps=attrs.get('fps', 'N/A'),
+                hearing_impaired=bool(attrs.get('hearing_impaired', False)),
+                from_trusted=bool(attrs.get('from_trusted', False)),
+                machine_translated=bool(attrs.get('machine_translated', False)),
+                upload_date=attrs.get('upload_date'),
+            ))
+        
+        # Sort by rating and downloads (best first)
+        candidates.sort(key=lambda x: (x.rating, x.download_count), reverse=True)
+        
+        if verbose:
+            print(f"-> OpenSubtitles: found {len(candidates)} candidate subtitle(s)")
+        
+        return candidates
+    
+    except requests.RequestException as e:
+        if verbose:
+            print(f"[WARN] OpenSubtitles search error: {e}")
+        return []
+    except json.JSONDecodeError as e:
+        if verbose:
+            print(f"[WARN] OpenSubtitles JSON error: {e}")
+        return []
+    except Exception as e:
+        if verbose:
+            print(f"[WARN] OpenSubtitles unexpected error: {e}")
+        return []
+
+
+def download_opensubtitles_by_id(
+    video_path: str,
+    config: dict,
+    language: str,
+    file_id: str,
+) -> Optional[str]:
+    """
+    Download a specific subtitle from OpenSubtitles by its file_id.
+    
+    Returns the local path to the downloaded SRT file, or None on failure.
+    """
+    verbose = config['settings'].get('verbose', False)
+    api_key = config['opensubtitles'].get('api_key', '').strip().strip('"\'')
+    
+    if not api_key:
+        if verbose:
+            print("[WARN] OpenSubtitles: no API key configured")
+        return None
+    
+    if quota_exhausted():
+        if verbose:
+            print("[WARN] OpenSubtitles: daily download quota exhausted")
+        return None
+    
+    if is_blocked("opensubtitles"):
+        return None
+    
+    video_basename = os.path.basename(video_path)
+    
+    # Get or refresh JWT token
+    token, base_url = _load_token(config, verbose)
+    if not token:
+        if not config['opensubtitles'].get('username', '').strip() or not config['opensubtitles'].get('password', '').strip():
+            if verbose:
+                print("[WARN] OpenSubtitles: no username/password configured")
+            return None
+        token, base_url = _login(config, verbose)
+        if not token:
+            return None
+    
+    api_host = base_url or 'api.opensubtitles.com'
+    headers = _get_headers(config, token)
+    dl_url = f"https://{api_host}/api/v1/download"
+    
+    try:
+        dl_resp = requests.post(
+            dl_url,
+            json={'file_id': file_id},
+            headers=headers,
+            timeout=30
+        )
+        
+        if dl_resp.status_code == 401:
+            if verbose:
+                print("-> OpenSubtitles: download token expired, clearing cache")
+            if os.path.exists(TOKEN_CACHE_FILE):
+                os.remove(TOKEN_CACHE_FILE)
+            return None
+        
+        if dl_resp.status_code == 429 and wait_then_retry(dl_resp):
+            dl_resp = requests.post(
+                dl_url,
+                json={'file_id': file_id},
+                headers=headers,
+                timeout=30
+            )
+        
+        if dl_resp.status_code == 429:
+            block("opensubtitles", "the OpenSubtitles API is rate limiting this key", dl_resp)
+            return None
+        
+        if dl_resp.status_code == 406:
+            _mark_quota_exhausted(dl_resp)
+            return None
+        
+        if dl_resp.status_code != 200:
+            if verbose:
+                print(f"[WARN] Download request failed: {dl_resp.status_code}")
+            return None
+        
+        dl_data = dl_resp.json()
+        srt_url = dl_data.get('link')
+        
+        if not srt_url:
+            if verbose:
+                print("[WARN] No download link in response")
+            return None
+        
+        srt_resp = requests.get(srt_url, timeout=30)
+        if srt_resp.status_code != 200:
+            if verbose:
+                print(f"[WARN] Failed to fetch subtitle content: {srt_resp.status_code}")
+            return None
+        
+        output_path = os.path.join(
+            os.path.dirname(video_path),
+            f"{os.path.splitext(video_basename)[0]}.{language}.srt"
+        )
+        with open(output_path, 'w', encoding='utf-8') as f:
+            f.write(srt_resp.text)
+        print(f"[SUCCESS] OpenSubtitles: downloaded to {output_path}")
+        return output_path
+    
+    except requests.RequestException as e:
+        if verbose:
+            print(f"[WARN] OpenSubtitles download error: {e}")
         return None
     except json.JSONDecodeError as e:
         if verbose:

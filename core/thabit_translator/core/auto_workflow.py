@@ -213,6 +213,8 @@ def run_auto_mode(
     force: bool = False,
     stt: str = "ask",
     use_ffsubsync: bool = False,
+    provider: Optional[str] = None,
+    subtitle_id: Optional[str] = None,
 ) -> Optional[str]:
     """
     Execute the full auto workflow based on auto_mode.md flowchart.
@@ -227,6 +229,9 @@ def run_auto_mode(
     `use_ffsubsync` enables ffsubsync alignment for non-hash-matched downloads
     and adds synced/nosync markers to output filenames. Default is False.
 
+    `provider` specifies a specific provider to use (opensubtitles, subdl, subsource).
+    `subtitle_id` specifies a provider-specific subtitle identifier to download.
+
     Returns the final output SRT path (or the folder path in folder mode),
     or None if failed.
     """
@@ -238,15 +243,19 @@ def run_auto_mode(
 
     if input_path and os.path.isdir(input_path):
         return _run_folder(
-            input_path, config, tgt_lang, src_lang, verbose, force, stt_state, use_ffsubsync
+            input_path, config, tgt_lang, src_lang, verbose, force, stt_state, use_ffsubsync, provider, subtitle_id
         )
 
     if verbose:
         print(f"[AUTO] Input: {input_path}")
         print(f"[AUTO] Target language: {tgt_lang}")
         print(f"[AUTO] ffsubsync: {'enabled' if use_ffsubsync else 'disabled'}")
+        if provider:
+            print(f"[AUTO] Provider: {provider}")
+        if subtitle_id:
+            print(f"[AUTO] Subtitle ID: {subtitle_id}")
 
-    return _run_single(input_path, config, tgt_lang, src_lang, verbose, stt_state, use_ffsubsync)
+    return _run_single(input_path, config, tgt_lang, src_lang, verbose, stt_state, use_ffsubsync, provider, subtitle_id)
 
 
 def _collect_videos(folder: str) -> List[str]:
@@ -276,6 +285,8 @@ def _run_folder(
     force: bool = False,
     stt_state: Optional[dict] = None,
     use_ffsubsync: bool = False,
+    provider: Optional[str] = None,
+    subtitle_id: Optional[str] = None,
 ) -> Optional[str]:
     """Run auto mode on every video inside a folder (recursively)."""
     if stt_state is None:
@@ -284,6 +295,10 @@ def _run_folder(
 
     if verbose:
         print(f"[AUTO] Folder: {folder}")
+        if provider:
+            print(f"[AUTO] Provider: {provider}")
+        if subtitle_id:
+            print(f"[AUTO] Subtitle ID: {subtitle_id}")
         print(f"[AUTO] Target language: {tgt_lang}")
         print(f"[AUTO] ffsubsync: {'enabled' if use_ffsubsync else 'disabled'}")
         print(f"[AUTO] Found {len(videos)} video(s)")
@@ -328,7 +343,7 @@ def _run_folder(
 
         try:
             declined_before = stt_state["declined"]
-            result = _run_single(video, config, tgt_lang, src_lang, verbose, stt_state, use_ffsubsync)
+            result = _run_single(video, config, tgt_lang, src_lang, verbose, stt_state, use_ffsubsync, provider, subtitle_id)
         except Exception as exc:
             print(f"[ERROR] {os.path.basename(video)}: {exc}")
             result = None
@@ -391,6 +406,8 @@ def _run_single(
     verbose: bool,
     stt_state: Optional[dict] = None,
     use_ffsubsync: bool = False,
+    provider: Optional[str] = None,
+    subtitle_id: Optional[str] = None,
 ) -> Optional[str]:
     """Auto workflow for one video/subtitle file (config already loaded)."""
     if stt_state is None:
@@ -429,12 +446,28 @@ def _run_single(
     # Step 1: Try to download subtitle in target language
     if verbose:
         print("[AUTO] Checking for downloadable subtitles...")
+        if provider:
+            print(f"[AUTO] Using provider: {provider}")
+        if subtitle_id:
+            print(f"[AUTO] Using subtitle ID: {subtitle_id}")
     
-    dl_info = download_subtitle(
-        video_path, config, tgt_lang, None, True, None, None, True,
-        interactive=False, with_info=True,
-    )
-    dl_path = dl_info.path if dl_info else None
+    dl_path = None
+    dl_info = None
+    
+    if provider and subtitle_id and subtitle_id != "auto":
+        # Download specific subtitle by ID
+        from providers import download_subtitle_by_id
+        dl_path = download_subtitle_by_id(
+            video_path, config, tgt_lang, provider, subtitle_id,
+        )
+    else:
+        # Normal auto-selection flow
+        provider_list = [provider.strip()] if provider else None
+        dl_info = download_subtitle(
+            video_path, config, tgt_lang, None, True, provider_list, None, True,
+            interactive=False, with_info=True,
+        )
+        dl_path = dl_info.path if dl_info else None
     
     if dl_path and os.path.exists(dl_path):
         # Validate downloaded subtitle is not empty
@@ -458,7 +491,10 @@ def _run_single(
             else:
                 # Exact hash matches already share the video's timing; anything
                 # else is release-approximate and gets ffsubsync + a tag.
-                if not dl_info.hash_match:
+                # When downloading by specific ID, we don't have hash_match info,
+                # so assume it's not a hash match and run ffsubsync if enabled.
+                is_hash_match = dl_info.hash_match if dl_info else False
+                if not is_hash_match:
                     dl_path = sync_subtitle(
                         video_path, dl_path, tgt_lang, verbose=verbose, enabled=use_ffsubsync
                     ).path

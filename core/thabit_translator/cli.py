@@ -109,7 +109,7 @@ def route_extract(args):
     print_keyval("Language hint", lang_hint)
 
 def route_download(args):
-    from providers import download_subtitle
+    from providers import download_subtitle, download_subtitle_by_id
     from core.config import load_config, default_target_language
     from core.prompts import assume_yes
     from core.sync import sync_subtitle
@@ -122,23 +122,43 @@ def route_download(args):
     print_keyval("Language", lang)
     if args.query:
         print_keyval("Query", args.query)
+    if args.provider:
+        print_keyval("Provider", args.provider)
+    if args.subtitle_id:
+        print_keyval("Subtitle ID", args.subtitle_id)
     print_keyval("ffsubsync", "enabled" if getattr(args, "ffsubsync", False) else "disabled")
     
-    info = download_subtitle(
-        args.video,
-        config,
-        lang,
-        args.query,
-        not args.no_hash,
-        provider_list,
-        select_index=args.select,
-        auto_select=args.auto_select,
-        interactive=not assume_yes(),
-        with_info=True,
-    )
-    result = info.path if info else None
+    result = None
+    info = None
+    
+    if args.subtitle_id and args.provider:
+        # Download specific subtitle by ID
+        from providers import download_subtitle_by_id
+        result = download_subtitle_by_id(
+            args.video,
+            config,
+            lang,
+            args.provider,
+            args.subtitle_id,
+        )
+    else:
+        # Normal auto-selection flow
+        info = download_subtitle(
+            args.video,
+            config,
+            lang,
+            args.query,
+            not args.no_hash,
+            provider_list,
+            select_index=args.select,
+            auto_select=args.auto_select,
+            interactive=not assume_yes(),
+            with_info=True,
+        )
+        result = info.path if info else None
+    
     use_ffsubsync = getattr(args, "ffsubsync", False) or config["settings"].get("use_ffsubsync", False)
-    if result and not info.hash_match:
+    if result and (info is None or not info.hash_match):
         result = sync_subtitle(
             args.video,
             result,
@@ -213,6 +233,10 @@ def route_auto(args):
         print_keyval("Target", args.tgt)
     if args.src:
         print_keyval("Source", args.src)
+    if args.provider:
+        print_keyval("Provider", args.provider)
+    if args.subtitle_id:
+        print_keyval("Subtitle ID", args.subtitle_id)
     print_keyval("ffsubsync", "enabled" if getattr(args, "ffsubsync", False) else "disabled")
 
     result = run_auto_mode(
@@ -224,6 +248,8 @@ def route_auto(args):
         force=getattr(args, "force", False),
         stt=getattr(args, "stt", "ask"),
         use_ffsubsync=getattr(args, "ffsubsync", False) or config["settings"].get("use_ffsubsync", False),
+        provider=args.provider,
+        subtitle_id=args.subtitle_id,
     )
 
     if result:
@@ -232,6 +258,87 @@ def route_auto(args):
     else:
         print_step(1, 4, "Auto mode", "error")
         print_error("No subtitle produced")
+
+def route_search(args):
+    from providers import search_subtitles
+    from core.config import load_config, default_target_language
+    import json
+    
+    args.video = resolve_input_path(args.video)
+    config = load_config(args.config)
+    lang = args.tgt or default_target_language(config)
+    provider_list = [args.provider.strip()] if args.provider else None
+    
+    print_step(1, 1, "Searching subtitles", "running")
+    print_keyval("Video", args.video)
+    print_keyval("Language", lang)
+    if args.query:
+        print_keyval("Query", args.query)
+    if args.provider:
+        print_keyval("Provider", args.provider)
+    if args.no_hash:
+        print_keyval("Hash lookup", "disabled")
+    
+    results = search_subtitles(
+        args.video,
+        config,
+        lang,
+        args.query,
+        not args.no_hash,
+        provider_list,
+    )
+    
+    print_step(1, 1, "Searching subtitles", "done")
+    
+    if not results:
+        print_info("No subtitles found")
+        return
+    
+    if args.json:
+        output = []
+        for r in results:
+            output.append({
+                "provider": r.provider,
+                "subtitle_id": r.subtitle_id,
+                "language": r.language,
+                "release": r.release,
+                "rating": r.rating,
+                "downloads": r.download_count,
+                "fps": r.fps,
+                "hearing_impaired": r.hearing_impaired,
+                "trusted": r.from_trusted,
+                "machine_translated": r.machine_translated,
+                "upload_date": r.upload_date,
+            })
+        print(json.dumps(output, indent=2))
+    else:
+        print(f"\nFound {len(results)} subtitle(s):")
+        for i, r in enumerate(results):
+            provider_name = r.provider.capitalize()
+            if r.provider == "opensubtitles":
+                provider_name = "OpenSubtitles"
+            elif r.provider == "subdl":
+                provider_name = "SubDL"
+            elif r.provider == "subsource":
+                provider_name = "SubSource"
+            
+            tags = []
+            if r.hearing_impaired:
+                tags.append("[HI]")
+            if r.machine_translated:
+                tags.append("[MT]")
+            if r.from_trusted:
+                tags.append("[Trusted]")
+            tag_str = " ".join(tags)
+            
+            print(f"  {i+1}. [{provider_name}] {r.release}")
+            print(f"     ID: {r.subtitle_id}")
+            if r.rating > 0:
+                print(f"     ★ {r.rating:F1} | ↓ {r.download_count} | {r.fps} FPS {tag_str}")
+            else:
+                print(f"     ↓ {r.download_count} | {r.fps} FPS {tag_str}")
+        
+        print(f"\nUse --provider and --subtitle-id with 'download' or 'auto' to select one.")
 
 def print_help_menu():
     print(f"""
@@ -244,6 +351,7 @@ def print_help_menu():
   {TermColors.GREEN}download{TermColors.RESET}   Download subtitles from providers
   {TermColors.GREEN}stt{TermColors.RESET}        Speech-to-text (generate SRT from audio)
   {TermColors.GREEN}auto{TermColors.RESET}        Full automated workflow
+  {TermColors.GREEN}search{TermColors.RESET}      Search for available subtitles without downloading
 
 {TermColors.BOLD}EXAMPLES:{TermColors.RESET}
   {TermColors.YELLOW}# Translate subtitles{TermColors.RESET}
@@ -258,6 +366,9 @@ def print_help_menu():
   {TermColors.YELLOW}# Full auto mode (recommended){TermColors.RESET}
   {TermColors.GRAY}auto movie.mp4 -t ar{TermColors.RESET}
 
+  {TermColors.YELLOW}# Search for available subtitles{TermColors.RESET}
+  {TermColors.GRAY}search movie.mp4 -t ar{TermColors.RESET}
+
 {TermColors.BOLD}OPTIONS:{TermColors.RESET}
   {TermColors.CYAN}-y, --yes{TermColors.RESET}   Answer yes to every question (STT and provider prompts)
   {TermColors.CYAN}--info{TermColors.RESET}      Show the current installation summary and exit
@@ -270,6 +381,7 @@ def print_help_menu():
   {TermColors.CYAN}download -h{TermColors.RESET}
   {TermColors.CYAN}stt -h{TermColors.RESET}
   {TermColors.CYAN}auto -h{TermColors.RESET}
+  {TermColors.CYAN}search -h{TermColors.RESET}
 """)
 
 
@@ -410,6 +522,18 @@ def build_parser():
                         help="When nothing can produce a subtitle (providers blocked/empty, no embedded track): "
                              "ask (default, prompts on a terminal), yes (run STT), no (skip the video)")
     p_auto.add_argument("--ffsubsync", action="store_true", default=False, help="Enable ffsubsync alignment for non-hash downloads (default: off)")
+    p_auto.add_argument("--provider", default=None, help="Specific provider: opensubtitles, subdl, subsource (default: auto)")
+    p_auto.add_argument("--subtitle-id", default=None, help="Provider-specific subtitle ID to download (default: auto-select)")
+
+    p_search = subparsers.add_parser("search", help="Search for available subtitles from providers without downloading")
+    _add_yes_flag(p_search)
+    p_search.add_argument("video", help="Video file path")
+    p_search.add_argument("-t", "--tgt", default=None, help="Target language (default: from config)")
+    p_search.add_argument("-q", "--query", default=None, help="Search query (default: from filename)")
+    p_search.add_argument("--no-hash", action="store_true", help="Skip file hash lookup")
+    p_search.add_argument("-p", "--provider", default=None, help="Provider: opensubtitles, subdl, subsource (default: all enabled)")
+    p_search.add_argument("-c", "--config", default=None, help="Config file path")
+    p_search.add_argument("--json", action="store_true", help="Output results as JSON")
 
     return parser
 
@@ -455,6 +579,8 @@ def main(show_header=True):
         route_stt(args)
     elif args.mode == "auto":
         route_auto(args)
+    elif args.mode == "search":
+        route_search(args)
 
     print_sep()
 
