@@ -64,10 +64,12 @@ public sealed class ThabitSubtitleProvider : ISubtitleProvider
 
         // Jellyfin's built-in "Download missing subtitles" scheduled task calls Search
         // with IsAutomated=true and NO specific language (expects all configured langs).
-        // TV clients during playback ALSO use IsAutomated=true but WITH a specific
-        // language (the current audio/subtitle language). We must allow the latter so
-        // Thabit appears in the TV playback subtitle provider dropdown.
+        // TV clients during playback (Android TV, Wholphin, etc.) ALSO use IsAutomated=true
+        // but WITH a specific language (the current audio/subtitle track). They may send
+        // the language via TwoLetterISOLanguageName, ThreeLetterISOLanguageName, or Language.
+        // We must allow these so Thabit appears in the TV playback subtitle provider dropdown.
         var hasSpecificLanguage = !string.IsNullOrEmpty(request.TwoLetterISOLanguageName)
+                               || !string.IsNullOrEmpty(request.ThreeLetterISOLanguageName)
                                || !string.IsNullOrEmpty(request.Language);
         if (request.IsAutomated && !hasSpecificLanguage)
         {
@@ -430,8 +432,10 @@ public sealed class ThabitSubtitleProvider : ISubtitleProvider
     private static IReadOnlyList<string> ResolveLanguages(SubtitleSearchRequest request)
     {
         // The dialog always carries a language; fall back to what the user configured.
+        // TV clients may send language via TwoLetterISOLanguageName, ThreeLetterISOLanguageName, or Language.
         var requested = LanguageCodes.ToIso2(request.TwoLetterISOLanguageName)
-            ?? LanguageCodes.ToIso2(request.Language);
+                     ?? LanguageCodes.ToIso2(request.ThreeLetterISOLanguageName)
+                     ?? LanguageCodes.ToIso2(request.Language);
         if (requested is not null)
         {
             return new[] { requested };
