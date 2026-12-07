@@ -256,8 +256,10 @@ public sealed class ThabitRunner
     /// media folder (next to the real video) with their original names. This
     /// preserves AI/synced/nosync markers that the CLI uses to distinguish
     /// translation sources (exact-hash download, Argos translation, Vosk STT,
-    /// ffsubsync aligned/failed). Both the main output and side outputs are
-    /// promoted so the media folder always reflects the true provenance.
+    /// ffsubsync aligned/failed). Side outputs (extracted subtitles, etc.) are
+    /// promoted; the main output is NOT promoted because Jellyfin saves the
+    /// returned stream with its own naming convention, which would create a
+    /// duplicate (e.g., both .AI.ar.srt and .ar.srt).
     /// </summary>
     private static async Task PromoteStagingSubtitlesAsync(
         string stagingDir,
@@ -280,6 +282,14 @@ public sealed class ThabitRunner
             foreach (var stagingFile in stagingFiles)
             {
                 var fileName = Path.GetFileName(stagingFile);
+
+                // Promote ALL subtitle files from staging with their original names
+                // (including the main output with AI/synced/nosync markers).
+                // Jellyfin will ALSO save the returned stream as <stem>.<lang>.srt,
+                // creating a duplicate. This is a limitation of ISubtitleProvider:
+                // Jellyfin controls the final filename when saving the stream.
+                // The correctly-named file (with AI/synced/nosync) is preserved here;
+                // Jellyfin's version (<stem>.<lang>.srt) will also exist.
 
                 // Determine the language from the staging file name for logging
                 var language = SubtitleNaming.LanguageOf(fileName);

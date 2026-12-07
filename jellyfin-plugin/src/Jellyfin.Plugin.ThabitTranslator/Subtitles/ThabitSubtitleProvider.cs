@@ -89,6 +89,9 @@ public sealed class ThabitSubtitleProvider : ISubtitleProvider
             return Task.FromResult(Enumerable.Empty<RemoteSubtitleInfo>());
         }
 
+        var plugin = Plugin.Instance
+            ?? throw new InvalidOperationException("The plugin is not loaded.");
+
         // For each missing language, search for available subtitles from providers
         var results = new List<RemoteSubtitleInfo>();
         foreach (var lang in languages)
@@ -99,7 +102,7 @@ public sealed class ThabitSubtitleProvider : ISubtitleProvider
                 continue;
             }
 
-            var searchResults = SearchProviders(video.Path, lang, plugin.Configuration);
+            var searchResults = SearchProviders(plugin, video.Path, lang, plugin.Configuration);
             foreach (var sr in searchResults)
             {
                 var iso3 = LanguageCodes.DisplayThreeLetter(lang);
@@ -169,17 +172,10 @@ public sealed class ThabitSubtitleProvider : ISubtitleProvider
         return Task.FromResult<IEnumerable<RemoteSubtitleInfo>>(results);
     }
 
-    private List<SubtitleSearchResult> SearchProviders(string videoPath, string language, PluginConfiguration config)
+    private List<SubtitleSearchResult> SearchProviders(Plugin plugin, string videoPath, string language, PluginConfiguration config)
     {
         try
         {
-            var plugin = Plugin.Instance;
-            if (plugin is null)
-            {
-                _logger.LogWarning("Plugin instance not available for subtitle search");
-                return new List<SubtitleSearchResult>();
-            }
-
             var python = PythonRuntime.Resolve(config);
             if (string.IsNullOrEmpty(python.Path))
             {
@@ -334,6 +330,42 @@ public sealed class ThabitSubtitleProvider : ISubtitleProvider
         }
 
         _logger.LogInformation("Collected {Bytes} bytes for {Video}", result.Bytes.Length, video.Name);
+
+        // Schedule cleanup of Jellyfin's duplicate file (.ar.srt) after it saves the stream.
+        // Jellyfin saves the returned stream as <stem>.<lang>.srt, but we already promoted
+        // the correctly-named file (<stem>.AI.<lang>.srt) from staging. This background
+        // task removes the duplicate to match CLI behavior.
+        var videoFolder = Path.GetDirectoryName(video.Path);
+        var videoStem = Path.GetFileNameWithoutExtension(video.Path);
+        var jellyfinDuplicatePath = Path.Combine(videoFolder!, $"{videoStem}.{decoded.Iso2}.srt");
+        var correctPath = Path.Combine(videoFolder!, $"{videoStem}.AI.{decoded.Iso2}.srt");
+        
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                // Wait for Jellyfin to finish writing the duplicate (max 10 seconds)
+                for (int i = 0; i < 100; i++)
+                {
+                    await Task.Delay(100, cancellationToken).ConfigureAwait(false);
+                    if (File.Exists(jellyfinDuplicatePath))
+                    {
+                        // Verify our correct file exists (promoted from staging)
+                        if (File.Exists(correctPath))
+                        {
+                            File.Delete(jellyfinDuplicatePath);
+                            _logger.LogInformation("Removed Jellyfin duplicate subtitle: {Path}", jellyfinDuplicatePath);
+                        }
+                        break;
+                    }
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Failed to clean up Jellyfin duplicate subtitle");
+            }
+        }, cancellationToken);
 
         return new SubtitleResponse
         {

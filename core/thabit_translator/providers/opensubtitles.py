@@ -9,6 +9,7 @@ import json
 import time
 import hashlib
 import requests
+from dataclasses import dataclass
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Optional, List, Dict, Any
