@@ -16,6 +16,7 @@ default_source_lang = en
 default_target_lang = ar
 verbose = true
 cache_dir = "~/.cache/thabit_translator"
+use_ffsubsync = false
 
 [providers]
 enabled = opensubtitles,subdl,subsource

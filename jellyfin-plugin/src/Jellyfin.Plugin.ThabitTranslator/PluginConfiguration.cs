@@ -36,6 +36,13 @@ public class PluginConfiguration : BasePluginConfiguration
     /// </summary>
     public string SttPolicy { get; set; } = "ask";
 
+    /// <summary>
+    /// When true, downloaded subtitles that are not exact hash matches are aligned
+    /// to the video using ffsubsync. The output is tagged .synced or .nosync.
+    /// Default is false (off).
+    /// </summary>
+    public bool UseFfsubsync { get; set; } = false;
+
     // ---- runtime detection ----
 
     /// <summary>

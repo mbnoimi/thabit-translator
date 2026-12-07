@@ -149,6 +149,7 @@ def load_config(config_path=None, create=True, announce=True):
             'default_target_lang': '',
             'verbose': False,
             'cache_dir': os.path.expanduser('~/.cache/thabit_translator'),
+            'use_ffsubsync': False,
             'last_folder': None,
             'media_library_paths': ''
         },

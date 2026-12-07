@@ -156,7 +156,8 @@ public sealed class ThabitScheduledTask : IScheduledTask, IConfigurableScheduled
                 SourceLang = LanguageCodes.ToIso2(config.SourceLanguage) ?? "en",
                 SttPolicy = NormalizeSttPolicy(config.SttPolicy),
                 Force = false,
-                Staging = true
+                Staging = true,
+                UseFfsubsync = config.UseFfsubsync
             };
 
             var localDone = done;

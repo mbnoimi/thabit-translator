@@ -145,11 +145,13 @@ def sync_subtitle(
     lang: str,
     verbose: bool = False,
     timeout_seconds: int = SYNC_TIMEOUT_SECONDS,
+    enabled: bool = True,
 ) -> SyncResult:
     """Sync ``subtitle_path`` to ``video_path`` and return the tagged result.
 
     Hash-matched downloads must not call this. Failures are reported as
     ``status="nosync"`` with the original file tagged, never as an exception.
+    When ``enabled=False``, the original subtitle is returned unchanged.
     """
     subtitle_path = os.path.abspath(os.path.expanduser(str(subtitle_path)))
     video_path = os.path.abspath(os.path.expanduser(str(video_path)))
@@ -160,6 +162,10 @@ def sync_subtitle(
     existing = _existing_tag(subtitle_path)
     if existing:
         return SyncResult(subtitle_path, "skipped", f"already tagged {existing}")
+
+    # If ffsubsync is disabled, return the original subtitle unchanged
+    if not enabled:
+        return SyncResult(subtitle_path, "skipped", "ffsubsync disabled")
 
     if not os.path.isfile(video_path):
         return _finalize_nosync(subtitle_path, lang, "video file not found", verbose)

@@ -191,8 +191,14 @@ def _format_output_path(
     suffix: str = "srt",
     ai: bool = False,
     sync_tag: Optional[str] = None,
+    use_ffsubsync: bool = False,
 ) -> str:
-    """Generate an output path next to the input file."""
+    """Generate an output path next to the input file.
+    
+    When use_ffsubsync is False, sync_tag is ignored to prevent synced/nosync naming.
+    """
+    if not use_ffsubsync:
+        sync_tag = None
     return format_output_path(
         input_path, lang, suffix=suffix, ai=ai, sync_tag=sync_tag
     )
@@ -206,6 +212,7 @@ def run_auto_mode(
     verbose: bool = False,
     force: bool = False,
     stt: str = "ask",
+    use_ffsubsync: bool = False,
 ) -> Optional[str]:
     """
     Execute the full auto workflow based on auto_mode.md flowchart.
@@ -216,6 +223,9 @@ def run_auto_mode(
     `stt` decides what happens when nothing else can produce a subtitle (providers
     blocked or empty, no embedded track): "ask" prompts on a terminal, "yes" runs
     STT without asking, "no" skips the video instead.
+
+    `use_ffsubsync` enables ffsubsync alignment for non-hash-matched downloads
+    and adds synced/nosync markers to output filenames. Default is False.
 
     Returns the final output SRT path (or the folder path in folder mode),
     or None if failed.
@@ -228,14 +238,15 @@ def run_auto_mode(
 
     if input_path and os.path.isdir(input_path):
         return _run_folder(
-            input_path, config, tgt_lang, src_lang, verbose, force, stt_state
+            input_path, config, tgt_lang, src_lang, verbose, force, stt_state, use_ffsubsync
         )
 
     if verbose:
         print(f"[AUTO] Input: {input_path}")
         print(f"[AUTO] Target language: {tgt_lang}")
+        print(f"[AUTO] ffsubsync: {'enabled' if use_ffsubsync else 'disabled'}")
 
-    return _run_single(input_path, config, tgt_lang, src_lang, verbose, stt_state)
+    return _run_single(input_path, config, tgt_lang, src_lang, verbose, stt_state, use_ffsubsync)
 
 
 def _collect_videos(folder: str) -> List[str]:
@@ -264,6 +275,7 @@ def _run_folder(
     verbose: bool,
     force: bool = False,
     stt_state: Optional[dict] = None,
+    use_ffsubsync: bool = False,
 ) -> Optional[str]:
     """Run auto mode on every video inside a folder (recursively)."""
     if stt_state is None:
@@ -273,6 +285,7 @@ def _run_folder(
     if verbose:
         print(f"[AUTO] Folder: {folder}")
         print(f"[AUTO] Target language: {tgt_lang}")
+        print(f"[AUTO] ffsubsync: {'enabled' if use_ffsubsync else 'disabled'}")
         print(f"[AUTO] Found {len(videos)} video(s)")
     if not videos:
         print(f"[ERROR] No video files found in: {folder}")
@@ -284,13 +297,17 @@ def _run_folder(
 
     for index, video in enumerate(videos, 1):
         # A downloaded target subtitle keeps the plain name; a translated/STT one
-        # carries the AI marker. A release-approximate download gets a sync tag.
+        # carries the AI marker. A release-approximate download gets a sync tag
+        # only when ffsubsync is enabled.
         output_candidates = (
             _format_output_path(video, tgt_lang),
             _format_output_path(video, tgt_lang, ai=True),
-            _format_output_path(video, tgt_lang, sync_tag=SYNCED_TAG),
-            _format_output_path(video, tgt_lang, sync_tag=NOSYNC_TAG),
         )
+        if use_ffsubsync:
+            output_candidates += (
+                _format_output_path(video, tgt_lang, sync_tag=SYNCED_TAG),
+                _format_output_path(video, tgt_lang, sync_tag=NOSYNC_TAG),
+            )
         if not force:
             existing_output = next(
                 (path for path in output_candidates if os.path.exists(path)), None
@@ -311,7 +328,7 @@ def _run_folder(
 
         try:
             declined_before = stt_state["declined"]
-            result = _run_single(video, config, tgt_lang, src_lang, verbose, stt_state)
+            result = _run_single(video, config, tgt_lang, src_lang, verbose, stt_state, use_ffsubsync)
         except Exception as exc:
             print(f"[ERROR] {os.path.basename(video)}: {exc}")
             result = None
@@ -373,6 +390,7 @@ def _run_single(
     src_lang: str,
     verbose: bool,
     stt_state: Optional[dict] = None,
+    use_ffsubsync: bool = False,
 ) -> Optional[str]:
     """Auto workflow for one video/subtitle file (config already loaded)."""
     if stt_state is None:
@@ -442,7 +460,7 @@ def _run_single(
                 # else is release-approximate and gets ffsubsync + a tag.
                 if not dl_info.hash_match:
                     dl_path = sync_subtitle(
-                        video_path, dl_path, tgt_lang, verbose=verbose
+                        video_path, dl_path, tgt_lang, verbose=verbose, enabled=use_ffsubsync
                     ).path
                 # Downloaded subtitle is already in target language
                 return dl_path
@@ -535,7 +553,7 @@ def _run_single(
                     print("[AUTO] English subtitle valid, translating...")
                 if not dl_eng_info.hash_match:
                     dl_eng = sync_subtitle(
-                        video_path, dl_eng, "en", verbose=verbose
+                        video_path, dl_eng, "en", verbose=verbose, enabled=use_ffsubsync
                     ).path
                 output_path = _format_output_path(video_path, tgt_lang, ai=True)
                 success = translate_srt(dl_eng, output_path, "en", tgt_lang)

@@ -154,7 +154,8 @@ public sealed class ThabitSubtitleProvider : ISubtitleProvider
             SourceLang = LanguageCodes.ToIso2(plugin.Configuration.SourceLanguage) ?? "en",
             SttPolicy = NormalizeSttPolicy(plugin.Configuration.SttPolicy),
             Force = true,
-            Staging = true
+            Staging = true,
+            UseFfsubsync = plugin.Configuration.UseFfsubsync
         };
 
         _logger.LogInformation("Producing {Language} subtitles for {Path}", decoded.Iso2, video.Path);
