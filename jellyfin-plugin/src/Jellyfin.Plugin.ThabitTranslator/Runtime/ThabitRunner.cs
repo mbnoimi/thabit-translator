@@ -36,8 +36,14 @@ public sealed record ThabitJob
     /// <summary>When true, downloaded subtitles that are not exact hash matches are aligned with ffsubsync.</summary>
     public bool UseFfsubsync { get; init; } = false;
 
+    /// <summary>Specific provider to use (opensubtitles, subdl, subsource). Empty = auto.</summary>
+    public string Provider { get; init; } = string.Empty;
+
+    /// <summary>Provider-specific subtitle identifier (file_id for OpenSubtitles, URL for SubDL, subtitleId for SubSource).</summary>
+    public string SubtitleId { get; init; } = string.Empty;
+
     /// <summary>Deduplication key: the same item + language never runs twice at once.</summary>
-    public string Key => ItemId.ToString("N") + ":" + TargetLang;
+    public string Key => ItemId.ToString("N") + ":" + TargetLang + (string.IsNullOrEmpty(Provider) ? "" : ":" + Provider) + (string.IsNullOrEmpty(SubtitleId) ? "" : ":" + SubtitleId);
 }
 
 /// <summary>Outcome of a CLI run.</summary>
@@ -180,6 +186,19 @@ public sealed class ThabitRunner
         if (job.UseFfsubsync)
         {
             arguments.Add("--ffsubsync");
+        }
+
+        // Pass provider and subtitle ID if specified
+        if (!string.IsNullOrEmpty(job.Provider))
+        {
+            arguments.Add("--provider");
+            arguments.Add(job.Provider);
+        }
+
+        if (!string.IsNullOrEmpty(job.SubtitleId) && job.SubtitleId != "auto")
+        {
+            arguments.Add("--subtitle-id");
+            arguments.Add(job.SubtitleId);
         }
 
         var run = await ExecuteCliAsync(plugin, python.Path!, arguments, progress, cancellationToken).ConfigureAwait(false);

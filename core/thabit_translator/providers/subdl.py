@@ -4,6 +4,8 @@ import sys
 import requests
 import zipfile
 import io
+from dataclasses import dataclass
+from typing import Optional, List
 from core.config import extract_imdb_id
 from core.match import is_relevant, video_stem, episode_key, show_title, NO_MATCH
 from providers.limits import block, is_blocked, wait_then_retry
@@ -12,6 +14,22 @@ from providers.limits import block, is_blocked, wait_then_retry
 # twice per candidate (the dispatcher's hash-then-query fallback) only doubles
 # the requests against its rate limit.
 SUPPORTS_HASH = False
+
+
+@dataclass
+class SubtitleSearchResult:
+    """Metadata for a subtitle available for download."""
+    provider: str
+    subtitle_id: str  # provider-specific ID (url for SubDL)
+    language: str
+    release: str
+    rating: float
+    download_count: int
+    fps: str
+    hearing_impaired: bool
+    from_trusted: bool
+    machine_translated: bool
+    upload_date: Optional[str] = None
 
 # Words SubDL uses in its error bodies when it is a limit and not a missing subtitle
 _LIMIT_WORDS = ("limit", "quota", "rate", "too many", "busy")
@@ -411,3 +429,278 @@ def download_subdl(
     if verbose:
         print("[WARN] SubDL: Download processing failed")
     return None
+
+
+def _format_subtitle_info(sub, index):
+    """Format subtitle metadata for user display."""
+    lang = sub.get("language", "Unknown").upper()
+    release = sub.get("release") or sub.get("filename") or "Unknown release"
+    rating = sub.get("rating", sub.get("score", "N/A"))
+    downloads = sub.get("downloads", "N/A")
+    return f"{index + 1}. [{lang}] {release}\n   ★ {rating} | Downloads: {downloads} | URL: {sub.get('url', 'N/A')[:60]}..."
+
+
+def search_subdl(
+    video_path: str,
+    config: dict,
+    language: str,
+    query: Optional[str] = None,
+    use_hash: bool = True,
+) -> List[SubtitleSearchResult]:
+    """
+    Search for available subtitles on SubDL without downloading.
+    
+    Returns a list of SubtitleSearchResult objects with metadata for each
+    available subtitle.
+    """
+    api_key = config["subdl"].get("api_key", "").strip().strip('"')
+    if not api_key:
+        return []
+    
+    if is_blocked("subdl"):
+        return []
+    
+    lang_code = language.upper()
+    video_basename = os.path.basename(video_path)
+    verbose = config["settings"].get("verbose", False)
+    
+    # Build search terms with IMDB priority
+    search_key = query or video_stem(video_path)
+    want = episode_key(search_key)
+    search_terms = []
+    
+    if want and show_title(search_key):
+        show = show_title(search_key)
+        search_terms.append((
+            {
+                "type": "tv",
+                "film_name": show,
+                "season_number": want[0],
+                "episode_number": want[1],
+            },
+            f"tv {show!r} S{want[0]:02d}E{want[1]:02d}",
+        ))
+    else:
+        imdb_id = extract_imdb_id(video_basename)
+        if imdb_id:
+            search_terms.append(({"type": "movie", "imdb_id": imdb_id}, f"imdb {imdb_id}"))
+        if query:
+            search_terms.append(({"type": "movie", "film_name": query}, f"query '{query}'"))
+        else:
+            base = os.path.splitext(video_basename)[0]
+            clean = re.sub(r"\s*\(\d{4}\)\s*", "", base).strip()
+            search_terms.append(({"type": "movie", "film_name": clean}, f"film '{clean}'"))
+            year_match = re.search(r"\((\d{4})\)", base)
+            if year_match:
+                search_terms.append(
+                    ({"type": "movie", "film_name": f"{clean} {year_match.group(1)}"},
+                     f"film '{clean} {year_match.group(1)}'")
+                )
+                search_terms.append(
+                    ({"type": "movie", "film_name": base}, f"film '{base}'")
+                )
+    
+    headers = {
+        "User-Agent": config["opensubtitles"].get("user_agent", "ThabitTranslator v1.0")
+    }
+    BASE_URL = "https://api.subdl.com/api/v1/subtitles"
+    
+    all_candidates = []
+    dropped = 0
+    
+    for extra, label in search_terms:
+        if verbose:
+            print(f"-> SubDL: searching {label}")
+        
+        params = {
+            "api_key": api_key,
+            "languages": lang_code,
+            "subs_per_page": 20,
+            **extra,
+        }
+        
+        try:
+            resp = requests.get(BASE_URL, params=params, headers=headers, timeout=30)
+            if resp.status_code == 429 and wait_then_retry(resp):
+                resp = requests.get(BASE_URL, params=params, headers=headers, timeout=30)
+            
+            if resp.status_code == 429:
+                block(
+                    "subdl",
+                    "hit SubDL's API rate limit (too many requests too fast, or the "
+                    "free plan's 2000 requests/day)",
+                    resp,
+                )
+                return []
+            
+            if resp.status_code in (401, 403):
+                block("subdl", "the API key was rejected - check [subdl] api_key", kind="config")
+                return []
+            
+            if resp.status_code != 200:
+                if verbose:
+                    print(f"   Status {resp.status_code}")
+                continue
+            
+            data = resp.json()
+            if not data.get("status"):
+                error = str(data.get("error") or "unknown error")
+                if _is_limit_error(error):
+                    block("subdl", f"SubDL refused the search: {error}", resp)
+                    return []
+                if verbose:
+                    print(f"   API error: {error}")
+                continue
+            
+            subtitles = data.get("subtitles", [])
+            if not subtitles:
+                continue
+            
+            # Collect all matching subtitles
+            for sub in subtitles:
+                sub_lang = sub.get("language", "").upper()
+                if sub_lang != lang_code and not (
+                    lang_code == "AR" and sub_lang.startswith("AR")
+                ):
+                    continue
+                if sub.get("url"):
+                    name = sub.get("release") or sub.get("filename") or ""
+                    if is_relevant(name, search_key, False, want):
+                        all_candidates.append(sub)
+                    else:
+                        dropped += 1
+        
+        except Exception as e:
+            if verbose:
+                print(f"   Error: {e}")
+            continue
+    
+    if dropped and verbose:
+        print(f"[WARN] SubDL: dropped {dropped} result(s) for a different episode")
+    
+    if not all_candidates:
+        if verbose:
+            print("[WARN] SubDL: No subtitles found after trying all search terms")
+        return []
+    
+    # Convert to SubtitleSearchResult
+    results = []
+    for sub in all_candidates:
+        try:
+            rating = float(sub.get("rating", sub.get("score", 0)) or 0)
+        except (ValueError, TypeError):
+            rating = 0
+        try:
+            downloads = int(sub.get("downloads", 0) or 0)
+        except (ValueError, TypeError):
+            downloads = 0
+        
+        results.append(SubtitleSearchResult(
+            provider="subdl",
+            subtitle_id=sub.get("url", ""),
+            language=sub.get("language", language),
+            release=sub.get("release") or sub.get("filename") or "Unknown release",
+            rating=rating,
+            download_count=downloads,
+            fps=sub.get("fps", "N/A"),
+            hearing_impaired=bool(sub.get("hearing_impaired", False)),
+            from_trusted=bool(sub.get("trusted", False)),
+            machine_translated=bool(sub.get("machine_translated", False)),
+            upload_date=sub.get("upload_date") or sub.get("created_at"),
+        ))
+    
+    # Sort by rating and downloads (best first)
+    results.sort(key=lambda x: (x.rating, x.download_count), reverse=True)
+    
+    if verbose:
+        print(f"-> SubDL: found {len(results)} candidate subtitle(s)")
+    
+    return results
+
+
+def download_subdl_by_id(
+    video_path: str,
+    config: dict,
+    language: str,
+    subtitle_url: str,
+) -> Optional[str]:
+    """
+    Download a specific subtitle from SubDL by its URL.
+    
+    Returns the local path to the downloaded SRT file, or None on failure.
+    """
+    api_key = config["subdl"].get("api_key", "").strip().strip('"')
+    if not api_key:
+        return None
+    
+    if is_blocked("subdl"):
+        return None
+    
+    video_basename = os.path.basename(video_path)
+    verbose = config["settings"].get("verbose", False)
+    
+    headers = {
+        "User-Agent": config["opensubtitles"].get("user_agent", "ThabitTranslator v1.0")
+    }
+    DL_PREFIX = "https://dl.subdl.com"
+    
+    try:
+        if not subtitle_url.startswith("http"):
+            download_url = DL_PREFIX + subtitle_url
+        else:
+            download_url = subtitle_url
+        
+        if "api_key=" not in download_url:
+            separator = "&" if "?" in download_url else "?"
+            download_url += f"{separator}api_key={api_key}"
+        
+        if verbose:
+            print(f"-> SubDL: downloading from {_safe_url(download_url)}")
+        
+        srt_resp = requests.get(download_url, headers=headers, timeout=30)
+        
+        if srt_resp.status_code == 429:
+            block("subdl", _download_limit_reason(download_url), srt_resp)
+            return None
+        
+        if srt_resp.status_code != 200:
+            detail = (srt_resp.text or "").strip().replace("\n", " ")[:120]
+            if verbose:
+                print(f"   Download failed: HTTP {srt_resp.status_code}" + (f" - {detail}" if detail else ""))
+            return None
+        
+        # Handle ZIP or direct SRT
+        content_bytes = None
+        if (
+            download_url.endswith(".zip")
+            or srt_resp.headers.get("Content-Type") == "application/zip"
+        ):
+            content_bytes = _extract_srt_from_zip(srt_resp.content)
+            if not content_bytes:
+                if verbose:
+                    print("   Failed to extract .srt from ZIP")
+                return None
+        else:
+            content_bytes = srt_resp.content
+        
+        # Decode with Arabic encoding detection
+        content_text = _detect_and_decode_arabic(content_bytes, target_lang=language)
+        
+        # Prepare output path
+        output_dir = os.path.dirname(video_path)
+        output_filename = (
+            f"{os.path.splitext(video_basename)[0]}.{language.lower()}.srt"
+        )
+        output_path = os.path.join(output_dir, output_filename)
+        
+        # Write with UTF-8 (standard for modern players)
+        with open(output_path, "w", encoding="utf-8") as f:
+            f.write(content_text)
+        
+        print(f"[SUCCESS] SubDL: downloaded to {output_path}")
+        return output_path
+    
+    except Exception as e:
+        if verbose:
+            print(f"   Error during download/processing: {e}")
+        return None

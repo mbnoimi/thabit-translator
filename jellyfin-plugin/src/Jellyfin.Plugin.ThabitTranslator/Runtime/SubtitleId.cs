@@ -14,14 +14,52 @@ namespace Jellyfin.Plugin.ThabitTranslator.Runtime;
 ///     so the host prefix never gets ambiguous;
 ///   * it must be short, URL safe and self describing.
 ///
-/// Format: <c>srt-&lt;iso2&gt;-&lt;32 hex digits of the item guid&gt;</c>
+/// Format (new, with provider and subtitle selection):
+///   <c>srt-&lt;iso2&gt;-&lt;provider&gt;-&lt;subtitleId&gt;-&lt;32 hex digits of the item guid&gt;</c>
+///
+/// Format (legacy, backward compatible):
+///   <c>srt-&lt;iso2&gt;-&lt;32 hex digits of the item guid&gt;</c>
+///
+/// Provider codes: os=OpenSubtitles, sd=SubDL, ss=SubSource
 /// </summary>
 public static class SubtitleId
 {
     private const string Prefix = "srt-";
+    private const string VersionPrefix = "srt-v1-";
 
-    /// <summary>Encodes the language + item into a provider id.</summary>
-    public static string Encode(string iso2, Guid itemId)
+    // Provider codes - must be short, no underscores
+    public const string ProviderOpenSubtitles = "os";
+    public const string ProviderSubDL = "sd";
+    public const string ProviderSubSource = "ss";
+
+    /// <summary>Encodes the language + provider + subtitle ID + item into a provider id.</summary>
+    public static string Encode(string iso2, string provider, string subtitleId, Guid itemId)
+    {
+        if (string.IsNullOrWhiteSpace(iso2) || iso2.Length != 2 || !char.IsLetter(iso2[0]) || !char.IsLetter(iso2[1]))
+        {
+            throw new ArgumentException("Language must be a 2 letter ISO-639-1 code.", nameof(iso2));
+        }
+
+        if (string.IsNullOrWhiteSpace(provider))
+        {
+            throw new ArgumentException("Provider cannot be empty.", nameof(provider));
+        }
+
+        if (string.IsNullOrWhiteSpace(subtitleId))
+        {
+            throw new ArgumentException("Subtitle ID cannot be empty.", nameof(subtitleId));
+        }
+
+        // Sanitize subtitleId: remove any characters that could break parsing
+        var safeSubtitleId = SanitizeSubtitleId(subtitleId);
+
+        return VersionPrefix + iso2.ToLowerInvariant() + "-" + provider + "-" + safeSubtitleId + "-" + itemId.ToString("N");
+    }
+
+    /// <summary>
+    /// Legacy encode for backward compatibility (used by scheduled task, etc.)
+    /// </summary>
+    public static string EncodeLegacy(string iso2, Guid itemId)
     {
         if (string.IsNullOrWhiteSpace(iso2) || iso2.Length != 2 || !char.IsLetter(iso2[0]) || !char.IsLetter(iso2[1]))
         {
@@ -32,10 +70,11 @@ public static class SubtitleId
     }
 
     /// <summary>
-    /// Decodes an id produced by <see cref="Encode"/>, transparently stripping the
-    /// provider hash Jellyfin prepends. Returns null when the id is not ours.
+    /// Decodes an id produced by <see cref="Encode"/> or <see cref="EncodeLegacy"/>,
+    /// transparently stripping the provider hash Jellyfin prepends.
+    /// Returns null when the id is not ours.
     /// </summary>
-    public static (string Iso2, Guid ItemId)? Decode(string? id)
+    public static (string Iso2, string Provider, string SubtitleId, Guid ItemId)? Decode(string? id)
     {
         if (string.IsNullOrEmpty(id))
         {
@@ -43,31 +82,80 @@ public static class SubtitleId
         }
 
         var own = StripHostPrefix(id);
-        if (!own.StartsWith(Prefix, StringComparison.Ordinal))
+
+        // Try new format first: srt-v1-<iso2>-<provider>-<subtitleId>-<guid>
+        if (own.StartsWith(VersionPrefix, StringComparison.Ordinal))
         {
-            return null;
+            var rest = own[VersionPrefix.Length..];
+            // Find the last dash (before GUID)
+            var lastDash = rest.LastIndexOf('-');
+            if (lastDash == -1)
+            {
+                return null;
+            }
+
+            var guidText = rest[(lastDash + 1)..];
+            if (guidText.Length != 32 || !Guid.TryParseExact(guidText, "N", out var itemId))
+            {
+                return null;
+            }
+
+            var beforeGuid = rest[..lastDash];
+            // Split into iso2-provider-subtitleId
+            var parts = beforeGuid.Split('-', 3);
+            if (parts.Length != 3)
+            {
+                return null;
+            }
+
+            var iso2 = parts[0];
+            var provider = parts[1];
+            var subtitleId = parts[2];
+
+            if (iso2.Length != 2 || !char.IsAsciiLetter(iso2[0]) || !char.IsAsciiLetter(iso2[1]))
+            {
+                return null;
+            }
+
+            return (iso2.ToLowerInvariant(), provider, subtitleId, itemId);
         }
 
-        var rest = own[Prefix.Length..];
-        var separator = rest.LastIndexOf('-');
-        if (separator != 2)
+        // Try legacy format: srt-<iso2>-<guid>
+        if (own.StartsWith(Prefix, StringComparison.Ordinal))
         {
-            return null;
+            var rest = own[Prefix.Length..];
+            var separator = rest.LastIndexOf('-');
+            if (separator != 2)
+            {
+                return null;
+            }
+
+            var iso2 = rest[..separator];
+            if (iso2.Length != 2 || !char.IsAsciiLetter(iso2[0]) || !char.IsAsciiLetter(iso2[1]))
+            {
+                return null;
+            }
+
+            var guidText = rest[(separator + 1)..];
+            if (guidText.Length != 32 || !Guid.TryParseExact(guidText, "N", out var itemId))
+            {
+                return null;
+            }
+
+            // Legacy format: no provider/subtitle info, use defaults
+            return (iso2.ToLowerInvariant(), "auto", "auto", itemId);
         }
 
-        var iso2 = rest[..separator];
-        if (iso2.Length != 2 || !char.IsAsciiLetter(iso2[0]) || !char.IsAsciiLetter(iso2[1]))
-        {
-            return null;
-        }
+        return null;
+    }
 
-        var guidText = rest[(separator + 1)..];
-        if (guidText.Length != 32 || !Guid.TryParseExact(guidText, "N", out var itemId))
-        {
-            return null;
-        }
-
-        return (iso2.ToLowerInvariant(), itemId);
+    /// <summary>
+    /// Sanitizes a subtitle ID to be safe for encoding (no dashes, no underscores).
+    /// </summary>
+    private static string SanitizeSubtitleId(string id)
+    {
+        // Replace dashes and underscores with safe characters
+        return id.Replace('-', '.').Replace('_', '.');
     }
 
     /// <summary>

@@ -1,14 +1,36 @@
 import os
 from dataclasses import dataclass
+from typing import List, Optional
 
 from . import opensubtitles as _opensubtitles
 from . import subdl as _subdl
 from . import subsource as _subsource
-from .opensubtitles import download_opensubtitles, quota_exhausted, quota_reset_label
-from .subdl import download_subdl
-from .subsource import download_subsource
+from .opensubtitles import (
+    download_opensubtitles, 
+    quota_exhausted, 
+    quota_reset_label,
+    search_opensubtitles,
+    download_opensubtitles_by_id,
+    SubtitleSearchResult as OSSubtitleSearchResult,
+)
+from .subdl import (
+    download_subdl,
+    search_subdl,
+    download_subdl_by_id,
+    SubtitleSearchResult as SDSubtitleSearchResult,
+)
+from .subsource import (
+    download_subsource,
+    search_subsource,
+    download_subsource_by_id,
+    SubtitleSearchResult as SSSubtitleSearchResult,
+)
 from .limits import announce, blocked_providers, blocked_reason, is_blocked
 from core.match import NO_MATCH
+
+# Re-export a unified SubtitleSearchResult for external use
+# (All provider-specific ones have identical fields)
+SubtitleSearchResult = OSSubtitleSearchResult
 
 _quota_notice_shown = False
 
@@ -193,3 +215,76 @@ def download_subtitle(video_path, config, language, query=None, use_hash=True,
     if config['settings'].get('verbose'):
         print("[ERROR] All providers failed to download subtitle.")
     return None
+
+
+def search_subtitles(
+    video_path: str,
+    config: dict,
+    language: str,
+    query: Optional[str] = None,
+    use_hash: bool = True,
+    provider_list: Optional[List[str]] = None,
+) -> List[SubtitleSearchResult]:
+    """
+    Search for available subtitles across all enabled providers.
+    
+    Returns a combined list of SubtitleSearchResult objects from all providers.
+    Results are sorted by provider priority (opensubtitles first) then by rating/downloads.
+    """
+    if provider_list is None:
+        enabled = config['providers'].get('enabled', 'opensubtitles,subdl,subsource')
+        provider_list = [p.strip() for p in enabled.split(',') if p.strip()]
+    
+    # Remove blocked/quota-exhausted providers
+    if "opensubtitles" in provider_list and quota_exhausted():
+        provider_list = [p for p in provider_list if p != "opensubtitles"]
+    
+    for prov in blocked_providers():
+        if prov in provider_list:
+            provider_list = [p for p in provider_list if p != prov]
+    
+    all_results = []
+    
+    for prov in provider_list:
+        if prov == "opensubtitles":
+            results = search_opensubtitles(video_path, config, language, query, use_hash)
+        elif prov == "subdl":
+            results = search_subdl(video_path, config, language, query, use_hash)
+        elif prov == "subsource":
+            results = search_subsource(video_path, config, language, query, use_hash)
+        else:
+            continue
+        
+        all_results.extend(results)
+    
+    # Sort by provider priority (opensubtitles first), then by rating/downloads
+    provider_priority = {"opensubtitles": 0, "subdl": 1, "subsource": 2}
+    all_results.sort(key=lambda x: (provider_priority.get(x.provider, 99), -x.rating, -x.download_count))
+    
+    return all_results
+
+
+def download_subtitle_by_id(
+    video_path: str,
+    config: dict,
+    language: str,
+    provider: str,
+    subtitle_id: str,
+) -> Optional[str]:
+    """
+    Download a specific subtitle from a specific provider by its ID.
+    
+    Args:
+        provider: "opensubtitles", "subdl", or "subsource"
+        subtitle_id: Provider-specific subtitle identifier (file_id, url, or subtitleId)
+    
+    Returns the local path to the downloaded SRT file, or None on failure.
+    """
+    if provider == "opensubtitles":
+        return download_opensubtitles_by_id(video_path, config, language, subtitle_id)
+    elif provider == "subdl":
+        return download_subdl_by_id(video_path, config, language, subtitle_id)
+    elif provider == "subsource":
+        return download_subsource_by_id(video_path, config, language, subtitle_id)
+    else:
+        return None

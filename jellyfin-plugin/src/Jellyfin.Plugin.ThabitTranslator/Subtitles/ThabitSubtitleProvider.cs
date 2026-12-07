@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.ThabitTranslator.Runtime;
@@ -17,9 +19,8 @@ namespace Jellyfin.Plugin.ThabitTranslator.Subtitles;
 /// <summary>
 /// Jellyfin's per-item subtitle menu entry.
 ///
-/// <see cref="Search"/> returns a promise, not a lookup: the library has no
-/// list-only mode, so the result is "pick this and we will run the pipeline".
-/// <see cref="GetSubtitles"/> does the actual work.
+/// <see cref="Search"/> returns available subtitle options from providers for user selection.
+/// <see cref="GetSubtitles"/> downloads the selected subtitle.
 /// </summary>
 public sealed class ThabitSubtitleProvider : ISubtitleProvider
 {
@@ -88,37 +89,198 @@ public sealed class ThabitSubtitleProvider : ISubtitleProvider
             return Task.FromResult(Enumerable.Empty<RemoteSubtitleInfo>());
         }
 
-        var results = languages
-            .Where(lang => ExistingSubtitle(video, lang) is null)
-            .Select(lang => CreateInfo(lang, video))
-            .ToArray();
-
-        if (results.Length != languages.Count)
+        // For each missing language, search for available subtitles from providers
+        var results = new List<RemoteSubtitleInfo>();
+        foreach (var lang in languages)
         {
-            _logger.LogDebug("Hiding {Hidden} language(s) that already exist for {Path}", languages.Count - results.Length, request.MediaPath);
+            if (ExistingSubtitle(video, lang) is not null)
+            {
+                _logger.LogDebug("Language {Lang} already exists for {Path}, skipping", lang, request.MediaPath);
+                continue;
+            }
+
+            var searchResults = SearchProviders(video.Path, lang, plugin.Configuration);
+            foreach (var sr in searchResults)
+            {
+                var iso3 = LanguageCodes.DisplayThreeLetter(lang);
+                var providerDisplay = GetProviderDisplayName(sr.Provider);
+                
+                // Build a descriptive name showing release, rating, etc.
+                var nameParts = new List<string> { $"{ProviderName} ({iso3})" };
+                if (!string.IsNullOrEmpty(sr.Release) && sr.Release != "Unknown release")
+                {
+                    nameParts.Add(sr.Release);
+                }
+                if (sr.Rating > 0)
+                {
+                    nameParts.Add($"★ {sr.Rating:F1}");
+                }
+                if (sr.DownloadCount > 0)
+                {
+                    nameParts.Add($"↓ {sr.DownloadCount}");
+                }
+                if (sr.HearingImpaired)
+                {
+                    nameParts.Add("[HI]");
+                }
+                if (sr.MachineTranslated)
+                {
+                    nameParts.Add("[MT]");
+                }
+                if (sr.FromTrusted)
+                {
+                    nameParts.Add("[Trusted]");
+                }
+
+                var encodedId = SubtitleId.Encode(lang, sr.Provider, sr.SubtitleId, video.Id);
+                
+                results.Add(new RemoteSubtitleInfo
+                {
+                    Id = encodedId,
+                    ProviderName = ProviderName,
+                    Name = string.Join(" | ", nameParts),
+                    ThreeLetterISOLanguageName = iso3,
+                    Format = "srt",
+                    Author = providerDisplay,
+                    Comment = $"Provider: {providerDisplay} | {sr.Fps} FPS",
+                    DateCreated = DateTime.UtcNow
+                });
+            }
+
+            // If no provider results, still offer the auto-pipeline option
+            if (!searchResults.Any())
+            {
+                var iso3 = LanguageCodes.DisplayThreeLetter(lang);
+                results.Add(new RemoteSubtitleInfo
+                {
+                    Id = SubtitleId.EncodeLegacy(lang, video.Id),
+                    ProviderName = ProviderName,
+                    Name = $"{ProviderName} ({iso3}) - auto (download, extract, transcribe, translate)",
+                    ThreeLetterISOLanguageName = iso3,
+                    Format = "srt",
+                    Author = ProviderName,
+                    Comment = "Runs the full ThabitTranslator pipeline automatically.",
+                    DateCreated = DateTime.UtcNow
+                });
+            }
         }
 
+        _logger.LogInformation("Returning {Count} subtitle options for {Path}", results.Count, request.MediaPath);
         return Task.FromResult<IEnumerable<RemoteSubtitleInfo>>(results);
     }
 
-    /// <summary>
-    /// Builds one entry for the download dialog. The <c>Name</c> must stay stable:
-    /// the host keys its lookup on md5(Name.ToLowerInvariant()) + "_" + our id.
-    /// </summary>
-    private static RemoteSubtitleInfo CreateInfo(string lang, Video video)
+    private List<SubtitleSearchResult> SearchProviders(string videoPath, string language, PluginConfiguration config)
     {
-        var iso3 = LanguageCodes.DisplayThreeLetter(lang);
-        return new RemoteSubtitleInfo
+        try
         {
-            Id = SubtitleId.Encode(lang, video.Id),
-            ProviderName = ProviderName,
-            Name = $"{ProviderName} ({iso3}) - download, extract or transcribe, then translate",
-            ThreeLetterISOLanguageName = iso3,
-            Format = "srt",
-            Author = ProviderName,
-            Comment = "Runs the ThabitTranslator pipeline inside the Jellyfin container.",
-            DateCreated = DateTime.UtcNow
-        };
+            var plugin = Plugin.Instance;
+            if (plugin is null)
+            {
+                _logger.LogWarning("Plugin instance not available for subtitle search");
+                return new List<SubtitleSearchResult>();
+            }
+
+            var python = PythonRuntime.Resolve(config);
+            if (string.IsNullOrEmpty(python.Path))
+            {
+                _logger.LogWarning("Python runtime not available for subtitle search");
+                return new List<SubtitleSearchResult>();
+            }
+
+            var libraryPath = LibraryBundle.LibraryPath(plugin);
+            var scriptPath = Path.Combine(libraryPath, LibraryBundle.EntryScript);
+            var configPath = plugin.EnsureLibraryConfig();
+
+            var arguments = new List<string>
+            {
+                scriptPath,
+                "search",
+                videoPath,
+                "-t", language,
+                "-c", configPath,
+                "--json"
+            };
+
+            // Pass enabled providers to CLI search
+            var enabledProviders = config.EnabledProviders?.Trim();
+            if (!string.IsNullOrEmpty(enabledProviders))
+            {
+                arguments.Add("-p");
+                arguments.Add(enabledProviders);
+            }
+
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = python.Path,
+                Arguments = string.Join(" ", arguments.Select(a => a.Contains(' ') ? $"\"{a}\"" : a)),
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+                WorkingDirectory = libraryPath,
+            };
+
+            // Set up environment for the CLI
+            startInfo.Environment["PYTHONPATH"] = libraryPath;
+            startInfo.Environment["THABIT_CONFIG"] = configPath;
+
+            using var process = Process.Start(startInfo);
+            if (process is null)
+            {
+                _logger.LogWarning("Failed to start Python search process");
+                return new List<SubtitleSearchResult>();
+            }
+
+            var output = process.StandardOutput.ReadToEnd();
+            var error = process.StandardError.ReadToEnd();
+            process.WaitForExit(30000); // 30 second timeout
+
+            if (process.ExitCode != 0)
+            {
+                _logger.LogDebug("CLI search exited with code {Code}: {Error}", process.ExitCode, error);
+                return new List<SubtitleSearchResult>();
+            }
+
+            if (string.IsNullOrWhiteSpace(output))
+            {
+                return new List<SubtitleSearchResult>();
+            }
+
+            var results = JsonSerializer.Deserialize<List<JsonElement>>(output);
+            if (results is null)
+            {
+                return new List<SubtitleSearchResult>();
+            }
+
+            var searchResults = new List<SubtitleSearchResult>();
+            foreach (var r in results)
+            {
+                var providerName = r.GetProperty("provider").GetString() ?? string.Empty;
+                var providerCode = MapProviderName(providerName);
+                searchResults.Add(new SubtitleSearchResult
+                {
+                    Provider = providerCode,
+                    SubtitleId = r.GetProperty("subtitle_id").GetString() ?? string.Empty,
+                    Language = r.GetProperty("language").GetString() ?? string.Empty,
+                    Release = r.GetProperty("release").GetString() ?? string.Empty,
+                    Rating = r.GetProperty("rating").GetSingle(),
+                    DownloadCount = r.GetProperty("downloads").GetInt32(),
+                    Fps = r.GetProperty("fps").GetString() ?? string.Empty,
+                    HearingImpaired = r.GetProperty("hearing_impaired").GetBoolean(),
+                    FromTrusted = r.GetProperty("trusted").GetBoolean(),
+                    MachineTranslated = r.GetProperty("machine_translated").GetBoolean(),
+                    UploadDate = r.GetProperty("upload_date").GetString(),
+                });
+            }
+
+            _logger.LogInformation("Found {Count} subtitle options from providers for {Video}", searchResults.Count, videoPath);
+            return searchResults;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to search for subtitles via CLI");
+            return new List<SubtitleSearchResult>();
+        }
     }
 
     /// <inheritdoc />
@@ -155,10 +317,13 @@ public sealed class ThabitSubtitleProvider : ISubtitleProvider
             SttPolicy = NormalizeSttPolicy(plugin.Configuration.SttPolicy),
             Force = true,
             Staging = true,
-            UseFfsubsync = plugin.Configuration.UseFfsubsync
+            UseFfsubsync = plugin.Configuration.UseFfsubsync,
+            Provider = decoded.Provider,
+            SubtitleId = decoded.SubtitleId
         };
 
-        _logger.LogInformation("Producing {Language} subtitles for {Path}", decoded.Iso2, video.Path);
+        _logger.LogInformation("Producing {Language} subtitles for {Path} (provider: {Provider}, subtitleId: {SubtitleId})", 
+            decoded.Iso2, video.Path, decoded.Provider, decoded.SubtitleId);
 
         var progress = new LoggerProgress(_logger, video.Path);
         var result = await _queue.EnqueueAsync(job, progress, cancellationToken).ConfigureAwait(false);
@@ -247,6 +412,28 @@ public sealed class ThabitSubtitleProvider : ISubtitleProvider
             "ask" => "ask",
             _ => "no"
         };
+
+    private static string GetProviderDisplayName(string provider)
+    {
+        return provider.ToLowerInvariant() switch
+        {
+            "opensubtitles" => "OpenSubtitles",
+            "subdl" => "SubDL",
+            "subsource" => "SubSource",
+            _ => provider
+        };
+    }
+
+    private static string MapProviderName(string providerName)
+    {
+        return providerName.ToLowerInvariant() switch
+        {
+            "opensubtitles" => SubtitleId.ProviderOpenSubtitles,
+            "subdl" => SubtitleId.ProviderSubDL,
+            "subsource" => SubtitleId.ProviderSubSource,
+            _ => providerName
+        };
+    }
 
     private sealed class LoggerProgress : IProgress<double>
     {
