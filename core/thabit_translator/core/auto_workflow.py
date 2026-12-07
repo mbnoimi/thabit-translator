@@ -548,6 +548,8 @@ def _run_single(
                     if success and os.path.exists(output_path):
                         if verbose:
                             print(f"[AUTO] Translated: {output_path}")
+                        # Keep the extracted subtitle (it's a valid track from the video)
+                        # Return the AI-translated path; both files now exist
                         return output_path
                     elif verbose:
                         print("[WARN] Translation failed; continuing to the next fallback")
@@ -596,6 +598,7 @@ def _run_single(
                 if success and os.path.exists(output_path):
                     if verbose:
                         print(f"[AUTO] Translated: {output_path}")
+                    # Keep the downloaded English subtitle as well
                     return output_path
                 print("[ERROR] Translation failed")
                 return None
