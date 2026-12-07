@@ -62,12 +62,16 @@ public sealed class ThabitSubtitleProvider : ISubtitleProvider
             return Task.FromResult(Enumerable.Empty<RemoteSubtitleInfo>());
         }
 
-        if (request.IsAutomated)
+        // Jellyfin's built-in "Download missing subtitles" scheduled task calls Search
+        // with IsAutomated=true and NO specific language (expects all configured langs).
+        // TV clients during playback ALSO use IsAutomated=true but WITH a specific
+        // language (the current audio/subtitle language). We must allow the latter so
+        // Thabit appears in the TV playback subtitle provider dropdown.
+        var hasSpecificLanguage = !string.IsNullOrEmpty(request.TwoLetterISOLanguageName)
+                               || !string.IsNullOrEmpty(request.Language);
+        if (request.IsAutomated && !hasSpecificLanguage)
         {
-            // Jellyfin's own "Download missing subtitles" task would call us back for
-            // every item; the plugin's scheduled task owns that sweep instead (it can
-            // dedupe, log quota reasons and refresh the item afterwards).
-            _logger.LogDebug("Ignoring automated subtitle search for {Path}", request.MediaPath);
+            _logger.LogDebug("Ignoring automated subtitle search (no specific language) for {Path}", request.MediaPath);
             return Task.FromResult(Enumerable.Empty<RemoteSubtitleInfo>());
         }
 
